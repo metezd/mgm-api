@@ -29,20 +29,17 @@ class _OzetMixin:
     """
 
     @staticmethod
-    def _gun_etiketi(index: int, tarih: str | None) -> str:
-        if tarih:
-            try:
-                hafta_gunu = _dt.date.fromisoformat(tarih).weekday()
-                ad: str | None = _GUN_ADLARI[hafta_gunu]
-            except ValueError:
-                ad = None
-        else:
-            ad = None
-        if index == 0:
-            return "Bugün"
-        if index == 1:
-            return "Yarın"
-        return ad or f"{index + 1}. gün"
+    def _gun_etiketi(index: int, tarih: str | None, bugun: _dt.date) -> str:
+        """Etiket sıraya göre değil tarihe göre verilir: bugünün tahmini
+        yayından kalkınca liste yarından başlar."""
+        try:
+            gun = _dt.date.fromisoformat(tarih or "")
+        except ValueError:
+            return ("Bugün", "Yarın")[index] if index < 2 else f"{index + 1}. gün"
+        fark = (gun - bugun).days
+        if fark in (0, 1):
+            return ("Bugün", "Yarın")[fark]
+        return _GUN_ADLARI[gun.weekday()]
 
     @staticmethod
     def _yagisli_mi(durum: str | None) -> bool:
@@ -90,8 +87,9 @@ class _OzetMixin:
             uyarilar.append(f"Şu an kuvvetli rüzgar: {guncel_ruzgar:g} km/s")
 
         gun_cumleleri: list[str] = []
+        bugun = self._yerel_simdi().date()
         for i, gun in enumerate(gunler):
-            etiket = self._gun_etiketi(i, gun.get("tarih"))
+            etiket = self._gun_etiketi(i, gun.get("tarih"), bugun)
             en_dusuk = gun.get("enDusuk")
             en_yuksek = gun.get("enYuksek")
             gun_durum = gun.get("durum")
@@ -116,7 +114,7 @@ class _OzetMixin:
                 uyarilar.append(f"{etiket} kuvvetli rüzgar bekleniyor ({gun_ruzgar:g} km/s)")
 
         if gun_cumleleri:
-            cumleler.append("5 günlük tahmin: " + "; ".join(gun_cumleleri) + ".")
+            cumleler.append("Günlük tahmin: " + "; ".join(gun_cumleleri) + ".")
 
         trend: dict[str, Any] = {"yon": "bilinmiyor", "farkC": None}
         gecerli_yuksekler = [

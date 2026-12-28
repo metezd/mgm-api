@@ -12,6 +12,8 @@ _METOD_ARGUMANLARI = {
     "guncel_durum_yedekli": ((12345, 41.0, 29.0), {}),
     "gunluk_tahmin": ((12345,), {}),
     "saatlik_tahmin": ((12345,), {}),
+    "tahmin_istasyon_id": (({"merkezId": 1},), {}),
+    "saatlik_istasyon_id": (({"merkezId": 1},), {}),
     "hava_durumu": (("İstanbul", "Kadıköy"), {}),
     "hava_durumu_akilli": (("kadikoy istanbul",), {}),
     "hava_durumu_konum": ((41.0, 29.0), {}),

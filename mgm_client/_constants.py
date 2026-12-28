@@ -90,6 +90,8 @@ CONDITION_CODES: dict[str, str] = {
     "AB": "Az Bulutlu",
     "CB": "Çok Bulutlu",
     "D": "Duman",
+    "DNM": "Dumanlı",
+    "HHY": "Yağışlı",
     "HY": "Hafif Yağmurlu",
     "HKY": "Hafif Kar Yağışlı",
     "MSY": "Yer Yer Sağanak Yağışlı",
@@ -107,6 +109,7 @@ CONDITION_CODES: dict[str, str] = {
     "KY": "Kuvvetli Yağmurlu",
     "KSY": "Kuvvetli Sağanak Yağışlı",
     "YKY": "Yoğun Kar Yağışlı",
+    "KYK": "Yoğun Kar Yağışlı",
     "KF": "Toz veya Kum Fırtınası",
     "KGY": "Kuvvetli Gökgürültülü Sağanak Yağışlı",
 }

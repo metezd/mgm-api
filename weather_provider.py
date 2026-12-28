@@ -59,6 +59,12 @@ class WeatherProvider(abc.ABC):
     def saatlik_tahmin(self, istasyon_id: int | str) -> list[dict[str, Any]]: ...
 
     @abc.abstractmethod
+    def tahmin_istasyon_id(self, istasyon: dict[str, Any]) -> int | str | None: ...
+
+    @abc.abstractmethod
+    def saatlik_istasyon_id(self, istasyon: dict[str, Any]) -> int | str: ...
+
+    @abc.abstractmethod
     def hava_durumu(self, il: str, ilce: str | None = None) -> dict[str, Any]: ...
 
     @abc.abstractmethod
@@ -143,6 +149,12 @@ class MGMAdapter(WeatherProvider):
 
     def saatlik_tahmin(self, istasyon_id):
         return self._mgm.saatlik_tahmin(istasyon_id)
+
+    def tahmin_istasyon_id(self, istasyon):
+        return self._mgm.tahmin_istasyon_id(istasyon)
+
+    def saatlik_istasyon_id(self, istasyon):
+        return self._mgm.saatlik_istasyon_id(istasyon)
 
     def hava_durumu(self, il, ilce=None):
         return self._mgm.hava_durumu(il, ilce)

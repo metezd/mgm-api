@@ -40,6 +40,24 @@ class _CountingSession:
         return _DummyResponse(self.payload)
 
 
+def _gunluk_tahmin_yaniti(ilk_gun: str, gun0: bool = True) -> list[dict[str, Any]]:
+    """tahminler/gunluk yanıtı. `ilk_gun`, Gun1'in tarihidir (yarın)."""
+    kayit: dict[str, Any] = {"istNo": 90601}
+    for gun in range(0 if gun0 else 1, 6):
+        tarih = _dt.date.fromisoformat(ilk_gun) + _dt.timedelta(days=gun - 1)
+        kayit |= {
+            f"tarihGun{gun}": f"{tarih}T00:00:00.000Z",
+            f"enDusukGun{gun}": gun,
+            f"enYuksekGun{gun}": 10 + gun,
+            f"enDusukNemGun{gun}": 40,
+            f"enYuksekNemGun{gun}": -9999,
+            f"hadiseGun{gun}": "PB",
+            f"ruzgarHizGun{gun}": 9,
+            f"ruzgarYonGun{gun}": 28,
+        }
+    return [kayit]
+
+
 class TestMGMClientUnit(unittest.TestCase):
     def test_tr_normalize_ascii_cevirir(self):
         self.assertEqual(_tr_normalize("İstanbul"), "istanbul")
@@ -1422,10 +1440,11 @@ class TestCacheSaklamaOmru(unittest.TestCase):
 
     def test_gunluk_tahmin_gece_yarisindan_sonra_yeniden_cekilir(self):
         client = MGMWeather(timeout=1, retry_total=0)
-        client.session = _CountingSession([{"hadiseGun1": "A"}])
+        client.session = _CountingSession(_gunluk_tahmin_yaniti("2026-12-29"))
         with _SahteSaat("2026-12-28T23:50:00") as saat:
             self.assertEqual(client.gunluk_tahmin(1)[0]["tarih"], "2026-12-28")
             saat.ayarla("2026-12-29T00:05:00")
+            # Yanıt değişmese de geçmiş gün listeden düşer
             self.assertEqual(client.gunluk_tahmin(1)[0]["tarih"], "2026-12-29")
             self.assertEqual(client.session.calls, 2)
             saat.ayarla("2026-12-29T02:30:00")  # UTC'de hâlâ 28 Aralık
@@ -1435,14 +1454,104 @@ class TestCacheSaklamaOmru(unittest.TestCase):
     def test_gun_bilgisi_mgmye_gonderilmez(self):
         client = MGMWeather(timeout=1, retry_total=0)
         client.session = MagicMock()
-        client.session.get.return_value = _DummyResponse([{"hadiseGun1": "A"}])
+        client.session.get.return_value = _DummyResponse(_gunluk_tahmin_yaniti("2099-01-01"))
         client.gunluk_tahmin(1)
         self.assertEqual(client.session.get.call_args.kwargs["params"], {"istno": 1})
 
     def test_zaman_dilimi_cozulemezse_tahmin_yine_calisir(self):
         client = MGMWeather(timeout=1, retry_total=0, guncel_zaman_dilimi="Gecersiz/Bolge")
-        client.session = _CountingSession([{"hadiseGun1": "A"}])
-        self.assertEqual(len(client.gunluk_tahmin(1)), 5)
+        client.session = _CountingSession(_gunluk_tahmin_yaniti("2099-01-01"))
+        self.assertEqual(len(client.gunluk_tahmin(1)), 6)
+
+
+class TestTahminGunleriVeIstasyonlari(unittest.TestCase):
+    """MGM'nin tahmin yanıt biçimi: gün tarihleri, ayrı istasyon numaraları
+    ve -9999 ile işaretlenen eksik değerler."""
+
+    def _client(self, yanit):
+        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
+        client.session = _CountingSession(yanit)
+        return client
+
+    def test_tarihler_mgmnin_tarih_alanindan_gelir(self):
+        client = self._client(_gunluk_tahmin_yaniti("2026-12-29"))
+        with _SahteSaat("2026-12-28T12:00:00"):
+            gunler = client.gunluk_tahmin(1)
+        self.assertEqual(
+            [(g["tarih"], g["enYuksek"]) for g in gunler],
+            [(f"2026-12-{28 + i}", 10 + i) for i in range(4)] + [("2027-01-01", 14), ("2027-01-02", 15)],
+        )
+
+    def test_bugunun_tahmini_yoksa_liste_yarindan_baslar(self):
+        # Gun1 yarındır; bugün diye etiketlenmemeli
+        client = self._client(_gunluk_tahmin_yaniti("2026-12-29", gun0=False))
+        with _SahteSaat("2026-12-28T20:00:00"):
+            gunler = client.gunluk_tahmin(1)
+        self.assertEqual((gunler[0]["tarih"], gunler[0]["enYuksek"]), ("2026-12-29", 11))
+        self.assertEqual(len(gunler), 5)
+
+    def test_tumu_gecmis_tahmin_hata_verir(self):
+        client = self._client(_gunluk_tahmin_yaniti("2026-12-01"))
+        with _SahteSaat("2026-12-28T12:00:00"), self.assertRaises(MGMWeatherError):
+            client.gunluk_tahmin(1)
+
+    def test_eksik_degerler_none_olur(self):
+        client = self._client(
+            [{"sicaklik": -9999, "nem": 45, "yagis00Now": -9999.0, "ruzgarHiz": 0,
+              "hadiseKodu": "-9999", "denizeIndirgenmisBasinc": 1023.1}]
+        )
+        durum = client.guncel_durum(90601)
+        self.assertIsNone(durum["sicaklik"])
+        self.assertIsNone(durum["yagis"])
+        self.assertIsNone(durum["durum"])
+        self.assertEqual((durum["nem"], durum["ruzgarHizi"], durum["denizSeviyesiBasinc"]), (45, 0, 1023.1))
+
+    def test_tahmin_istasyon_id_onceligi(self):
+        self.assertEqual(
+            MGMWeather.tahmin_istasyon_id({"merkezId": 90609, "gunlukTahminIstNo": 90601}), 90601
+        )
+        self.assertEqual(
+            MGMWeather.tahmin_istasyon_id({"merkezId": 90609, "gunlukTahminIstNo": None}), 90609
+        )
+
+    def test_saatlik_istasyon_ilcede_yoksa_il_merkezinden_gelir(self):
+        client = self._client(
+            [
+                {"il": "Muğla", "ilPlaka": 48, "saatlikTahminIstNo": 17292},
+                {"il": "İzmir", "ilPlaka": 35, "saatlikTahminIstNo": 17220},
+            ]
+        )
+        self.assertEqual(client.saatlik_istasyon_id({"il": "İZMİR", "saatlikTahminIstNo": None}), 17220)
+        self.assertEqual(client.saatlik_istasyon_id({"il": "İzmir", "saatlikTahminIstNo": 17060}), 17060)
+        with self.assertRaises(MGMWeatherError):
+            client.saatlik_istasyon_id({"il": "Atlantis"})
+
+    def test_saatlik_tahmin_duzenlenir(self):
+        client = self._client(
+            [{"baslangicZamani": "2026-12-28T12:00:00.000Z", "istNo": 17220, "merkez": "IZMIR",
+              "tahmin": [{"tarih": "2026-12-28T18:00:00.000Z", "hadise": "SY", "sicaklik": 15,
+                          "hissedilenSicaklik": -9999, "nem": 80, "ruzgarYonu": 90,
+                          "ruzgarHizi": 11, "maksimumRuzgarHizi": 25}]}]
+        )
+        self.assertEqual(
+            client.saatlik_tahmin(17220),
+            [{"zaman": "2026-12-28T18:00:00+03:00", "sicaklik": 15, "hissedilenSicaklik": None,
+              "nem": 80, "ruzgarHizi": 11, "maksimumRuzgarHizi": 25, "ruzgarYonu": 90,
+              "durumKodu": "SY", "durum": "Sağanak Yağışlı"}],
+        )
+        self.assertEqual(self._client([]).saatlik_tahmin(1), [])
+
+    def test_hava_durumu_tahmini_dogru_istasyondan_ister(self):
+        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
+        istasyon = {"il": "Ankara", "ilce": "Mamak", "merkezId": 90609, "gunlukTahminIstNo": 90601}
+        with (
+            patch.object(client, "ilce_istasyonu", return_value=istasyon),
+            patch.object(client, "guncel_durum_yedekli", return_value={}) as guncel,
+            patch.object(client, "gunluk_tahmin", return_value=[]) as gunluk,
+        ):
+            client.hava_durumu("Ankara", "Mamak")
+        self.assertEqual(guncel.call_args.args[0], 90609)
+        gunluk.assert_called_once_with(90601)
 
 
 class TestTahminAyriTTL(unittest.TestCase):
@@ -1453,7 +1562,7 @@ class TestTahminAyriTTL(unittest.TestCase):
 
     def test_gunluk_tahmin_ayri_ttl_ile_gete_iletir(self):
         client = MGMWeather(cache_ttl_seconds=60, tahmin_ttl_saniye=12345, timeout=1, retry_total=0)
-        client.session = _CountingSession([{"hadiseGun1": "A"}])
+        client.session = _CountingSession(_gunluk_tahmin_yaniti("2099-01-01"))
         with patch.object(client, "_get", wraps=client._get) as mock_get:
             client.gunluk_tahmin(123)
             _, kwargs = mock_get.call_args
@@ -2020,7 +2129,10 @@ class TestAkilliOzet(unittest.TestCase):
 
     def test_gun_etiketleri_bugun_yarin_ve_hafta_gunu_adi_kullanir(self):
         client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        with patch.object(MGMWeather, "hava_durumu", return_value=self._HAVA_DURUMU_ORNEK):
+        with (
+            patch.object(MGMWeather, "hava_durumu", return_value=self._HAVA_DURUMU_ORNEK),
+            _SahteSaat("2026-09-16T12:00:00"),
+        ):
             sonuc = client.akilli_ozet("İstanbul")
 
         self.assertIn("Bugün", sonuc["ozet"])
@@ -2029,6 +2141,17 @@ class TestAkilliOzet(unittest.TestCase):
         self.assertIn("Cuma", sonuc["ozet"])
         self.assertIn("Cumartesi", sonuc["ozet"])
         self.assertIn("Pazar", sonuc["ozet"])
+
+    def test_liste_yarindan_basliyorsa_ilk_gun_bugun_diye_etiketlenmez(self):
+        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
+        with (
+            patch.object(MGMWeather, "hava_durumu", return_value=self._HAVA_DURUMU_ORNEK),
+            _SahteSaat("2026-09-15T21:00:00"),
+        ):
+            ozet = client.akilli_ozet("İstanbul")["ozet"]
+
+        self.assertNotIn("Bugün", ozet)
+        self.assertIn("Yarın 20/27°C", ozet)
 
     def test_bos_tahmin_ve_guncelde_ozet_bos_dusmez(self):
         client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)

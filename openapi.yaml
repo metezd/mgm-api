@@ -882,13 +882,17 @@ paths:
   /tahmin/{il}:
     get:
       tags: [hava-durumu]
-      summary: 5 günlük hava tahmini
+      summary: Günlük hava tahmini (bugün + sonraki 5 gün)
+      description: >
+        Tarihler MGM'nin kendi tarih alanından gelir. MGM bugünün tahminini
+        yayından kaldırdıysa liste yarından başlar; ilk öğeyi bugün
+        saymayın, `tarih` alanına bakın.
       parameters:
         - $ref: "#/components/parameters/IlPath"
         - $ref: "#/components/parameters/IlceQuery"
       responses:
         "200":
-          description: Günlük tahmin listesi (5 gün)
+          description: Günlük tahmin listesi (en fazla 6 gün)
           content:
             application/json:
               schema:
@@ -907,8 +911,8 @@ paths:
       tags: [hava-durumu]
       summary: Saatlik hava tahmini (MGM'de mevcutsa)
       description: >
-        MGM'nin ham saatlik tahmin kaydını döner. Alanlar istasyona göre
-        değişebileceğinden şema serbest formatlıdır.
+        İlçenin kendi saatlik tahmin istasyonu yoksa il merkezininki
+        kullanılır. MGM'nin vermediği değerler null döner.
       parameters:
         - $ref: "#/components/parameters/IlPath"
         - $ref: "#/components/parameters/IlceQuery"
@@ -925,6 +929,16 @@ paths:
                     type: array
                     items:
                       type: object
+                      properties:
+                        zaman: { type: string, format: date-time, example: "2026-12-28T18:00:00+03:00" }
+                        sicaklik: { type: number, nullable: true, example: 15 }
+                        hissedilenSicaklik: { type: number, nullable: true }
+                        nem: { type: number, nullable: true, example: 80 }
+                        ruzgarHizi: { type: number, nullable: true, example: 11 }
+                        maksimumRuzgarHizi: { type: number, nullable: true, example: 25 }
+                        ruzgarYonu: { type: number, nullable: true, example: 90 }
+                        durumKodu: { type: string, nullable: true, example: SY }
+                        durum: { type: string, nullable: true, example: Sağanak Yağışlı }
         "404":
           $ref: "#/components/responses/BulunamadiHatasi"
 

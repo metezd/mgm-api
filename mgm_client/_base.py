@@ -535,11 +535,23 @@ class _MGMWeatherTemel:
                 ) from exc
 
             self._circuit_breaker.basarili()
-            return sonuc
+            return self._eksik_degerleri_temizle(sonuc)
 
         return self._cached_get(
             cache_key, loader, ttl_override=ttl_override, saklama_ttl=saklama_ttl
         )
+
+    @classmethod
+    def _eksik_degerleri_temizle(cls, veri: Any) -> Any:
+        """MGM ölçülmeyen alanları -9999 (bazılarını "-9999") ile doldurur.
+        Gerçek ölçüm sanılmaması için hepsi None'a çevrilir."""
+        if isinstance(veri, dict):
+            return {k: cls._eksik_degerleri_temizle(v) for k, v in veri.items()}
+        if isinstance(veri, list):
+            return [cls._eksik_degerleri_temizle(v) for v in veri]
+        if veri == "-9999" or (isinstance(veri, (int, float)) and veri == -9999):
+            return None
+        return veri
 
     @staticmethod
     def _cache_key_normalize(value: Any) -> Any:

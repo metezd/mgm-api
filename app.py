@@ -632,8 +632,8 @@ ALERT_WEBHOOK_MAX_RESPONSE_BYTES = int(
 ALERT_WEBHOOK_ALLOWED_PORTS = {443}
 MAX_WEBHOOK_URL_LENGTH = int(os.getenv("APP_MAX_WEBHOOK_URL_LENGTH", "2048"))
 ALERT_YAGISLI_HADISE_KODLARI = {
-    "HY", "Y", "KY", "KKY", "HKY", "K", "KYK",
-    "HSY", "SY", "KSY", "MSY", "DY", "GSY", "KGSY",
+    "HY", "Y", "KY", "KKY", "HKY", "K", "KYK", "YKY", "HHY",
+    "HSY", "SY", "KSY", "MSY", "DY", "GSY", "KGSY", "KGY",
 }
 ALERT_DON_SEVIYE_SIRASI = {
     "Risk Yok": 0, "Bilinmiyor": 0, "Kırağı Riski": 1,
@@ -906,7 +906,7 @@ def _alert_degerlendir(alert: dict) -> tuple[bool, dict]:
         return tetiklendi, olcum
 
     if tur == "weather.frost_risk":
-        istasyon_id = _istasyon_id_getir(il, ilce)
+        istasyon_id = _tahmin_istasyon_id_getir(il, ilce)
         risk = mgm.don_kiragi_riski(istasyon_id, il=il, ilce=ilce)
         seviye = risk.get("genelRiskSeviyesi")
         olcum = {"genelRiskSeviyesi": seviye}
@@ -1045,6 +1045,14 @@ def _hava_durumu_akilli_guvenli(sorgu: str) -> dict:
 def _istasyon_id_getir(il: str, ilce: str | None) -> int | str:
     istasyon = mgm.ilce_istasyonu(il, ilce)
     istasyon_id = istasyon.get("istasyonId") or istasyon.get("merkezId")
+    if istasyon_id is None:
+        raise MGMWeatherError(f"'{il}' için geçerli istasyon kimliği bulunamadı.")
+    return istasyon_id
+
+
+def _tahmin_istasyon_id_getir(il: str, ilce: str | None) -> int | str:
+    """Günlük tahmin istasyonu anlık durum istasyonundan farklı olabilir."""
+    istasyon_id = mgm.tahmin_istasyon_id(mgm.ilce_istasyonu(il, ilce))
     if istasyon_id is None:
         raise MGMWeatherError(f"'{il}' için geçerli istasyon kimliği bulunamadı.")
     return istasyon_id
@@ -1615,7 +1623,7 @@ def tahmin(il: str):
     if hata:
         return hata
     try:
-        istasyon_id = _istasyon_id_getir(il, ilce)
+        istasyon_id = _tahmin_istasyon_id_getir(il, ilce)
         veri = mgm.gunluk_tahmin(istasyon_id)
         return jsonify({"basarili": True, "veri": veri})
     except MGMWeatherError as exc:
@@ -1628,7 +1636,7 @@ def saatlik(il: str):
     if hata:
         return hata
     try:
-        istasyon_id = _istasyon_id_getir(il, ilce)
+        istasyon_id = mgm.saatlik_istasyon_id(mgm.ilce_istasyonu(il, ilce))
         veri = mgm.saatlik_tahmin(istasyon_id)
         return jsonify({"basarili": True, "veri": veri})
     except MGMWeatherError as exc:
@@ -1830,7 +1838,7 @@ def don_uyarisi(il: str):
     if hata:
         return hata
     try:
-        istasyon_id = _istasyon_id_getir(il, ilce)
+        istasyon_id = _tahmin_istasyon_id_getir(il, ilce)
         veri = mgm.don_kiragi_riski(istasyon_id, il=il, ilce=ilce)
         return jsonify({"basarili": True, "veri": veri})
     except MGMWeatherError as exc:

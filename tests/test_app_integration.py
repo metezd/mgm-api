@@ -139,8 +139,14 @@ class FakeMGM:
             "tahmin": [{"tarih": "2026-08-14", "durum": "Parçalı Bulutlu"}],
         }
 
+    def tahmin_istasyon_id(self, istasyon: dict):
+        return istasyon.get("gunlukTahminIstNo") or istasyon.get("merkezId")
+
+    def saatlik_istasyon_id(self, istasyon: dict):
+        return 17064
+
     def saatlik_tahmin(self, istasyon_id: int | str):
-        return [{"gun": "2026-08-14", "saat": "12:00", "sicaklik": 27.0}]
+        return [{"zaman": "2026-08-14T12:00:00+03:00", "sicaklik": 27.0}]
 
     def guncel_durum_yedekli(self, istasyon_id: int | str, enlem: float | None, boylam: float | None):
         if not self.alert_observations:
@@ -602,7 +608,7 @@ class TestAppIntegration(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertTrue(data["basarili"])
-        self.assertEqual(data["veri"], [{"gun": "2026-08-14", "saat": "12:00", "sicaklik": 27.0}])
+        self.assertEqual(data["veri"], [{"zaman": "2026-08-14T12:00:00+03:00", "sicaklik": 27.0}])
 
     def test_cors_ve_guvenlik_headerlari(self):
         resp = self.client.get("/health")
@@ -2054,6 +2060,20 @@ class TestHavaVerisiRotalari(unittest.TestCase):
         # (tests/test_mgm_client.py). Burada yalnızca başarı yolu kalır.
         resp = self.client.get("/tahmin/İstanbul")
         self.assertEqual(resp.status_code, 200)
+
+    def test_tahmin_ve_saatlik_kendi_istasyon_numarasiyla_sorulur(self):
+        istasyon = {"il": "Ankara", "merkezId": 90609, "gunlukTahminIstNo": 90601}
+        with (
+            patch.object(app_module.mgm, "ilce_istasyonu", return_value=istasyon),
+            patch.object(app_module.mgm, "gunluk_tahmin", return_value=[]) as gunluk,
+            patch.object(app_module.mgm, "saatlik_tahmin", return_value=[]) as saatlik,
+            patch.object(app_module.mgm, "don_kiragi_riski", return_value={}) as don,
+        ):
+            for yol in ("tahmin", "saatlik", "don-uyarisi"):
+                self.assertEqual(self.client.get(f"/{yol}/Ankara").status_code, 200)
+        gunluk.assert_called_once_with(90601)
+        saatlik.assert_called_once_with(17064)
+        self.assertEqual(don.call_args.args[0], 90601)
 
     def test_saatlik_basarili(self):
         resp = self.client.get("/saatlik/İstanbul")

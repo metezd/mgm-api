@@ -227,7 +227,7 @@ class _AramaMixin:
         # "guncel" alanının (fallback ile) döndüğü bir yanıtı MGM'nin
         # tahmin uç noktası tek başına çökertmesin diye tolere ediyoruz.
         try:
-            sonuc["tahmin"] = self.gunluk_tahmin(istasyon_id)
+            sonuc["tahmin"] = self.gunluk_tahmin(self.tahmin_istasyon_id(istasyon))
         except MGMWeatherError:
             sonuc["tahmin"] = []
 

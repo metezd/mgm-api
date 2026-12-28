@@ -6,6 +6,21 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
 
 ## [Yayınlanmadı]
 
+- **MGM tahmin düzeltmeleri:**
+  1. **Günler bir gün kayıyordu.** MGM yanıtındaki `Gun1` yarındır, kod bugün
+     sayıyordu. Tarihler artık `tarihGunN` alanından okunur, bugünün tahmini
+     (`Gun0`) de eklenir: liste bugün + 5 gündür. Bugünün tahmini yayından
+     kalktıysa liste yarından başlar.
+  2. **Yanlış istasyon numarası.** Günlük ve saatlik tahmin, anlık durumun
+     numarasıyla (`merkezId`) soruluyordu. Artık `gunlukTahminIstNo` ve
+     `saatlikTahminIstNo` kullanılır; ilçenin saatlik istasyonu yoksa il
+     merkezininki alınır.
+  3. **`/saatlik` yanıtı düzenlendi:** her öğe bir saattir (`zaman`, `sicaklik`,
+     `nem`, `ruzgarHizi`...).
+  4. **Eksik ölçümler:** MGM'nin `-9999` değeri artık `null` döner; "altında"
+     alarmları bu değer yüzünden tetiklenmez.
+  5. `DNM`, `HHY` ve `KYK` durum kodları eklendi.
+
 - **Cache süreleri ayarlandığı kadar geçerli:** Kendi TTL'i olan veriler
   (tahmin 3 saat, il sınırları 30 gün, deniz/Türkiye geneli 30 dk vb.)
   `MGM_CACHE_TTL` + SWR kadar (varsayılan 6 dk) saklandığı için erken

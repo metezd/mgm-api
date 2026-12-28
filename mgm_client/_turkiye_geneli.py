@@ -56,6 +56,15 @@ class _TurkiyeGeneliMixin:
         )
         return {"kayitlar": veri}
 
+    def _il_merkezleri(self) -> list[dict[str, Any]]:
+        """81 il merkezinin istasyon kayıtları (saatlik/günlük tahmin ve anlık
+        durum istasyon numaralarıyla)."""
+        return self._cached_get(
+            self._cache_key("merkezler-iller"),
+            lambda: self._get("merkezler/iller"),
+            ttl_override=self.sondurum_ttl_saniye,
+        )
+
     def son_gozlemler(self) -> dict[str, Any]:
         # sondurumlar/ilmerkezleri sadece istNo döner. il adı için
         # merkezler/iller ile eşleştirip TURKIYE_ILLERI plaka->il çözülür.
@@ -64,11 +73,7 @@ class _TurkiyeGeneliMixin:
         # yüzden eşleştirme oranı düşükse (alan adları değişmiş/yanlış
         # tahmin edilmiş olabilir) sessizce geçmek yerine yanıta bir
         # uyarı ekleniyor.
-        iller = self._cached_get(
-            self._cache_key("merkezler-iller"),
-            lambda: self._get("merkezler/iller"),
-            ttl_override=self.sondurum_ttl_saniye,
-        )
+        iller = self._il_merkezleri()
         istno_plaka = {
             i.get("sondurumIstNo"): i.get("ilPlaka")
             for i in iller
