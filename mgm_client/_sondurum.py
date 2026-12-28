@@ -134,7 +134,9 @@ class _SondurumMixin:
            bu yüzden env ile kapatılabilir/ayarlanabilir tutuldu.
         2. Saat başı sıcak/soğuk pencere: sıcak
            pencere içinde kısa TTL kullanılır ki yeni düşen ölçüm hızlı
-           yakalansın, dışında TTL uzatılır
+           yakalansın, dışında TTL uzatılır. Soğuk TTL, son sıcak pencerenin
+           bitişinden bu yana geçen süreyi aşmaz: aksi halde pencereden önce
+           alınan bir ölçüm, yenisi yayınlandıktan sonra da taze sayılırdı.
 
         `cache_ttl_seconds<=0` ya da `guncel_dinamik_ttl_aktif=False` ise
         devre dışı kalır, statik `cache_ttl_seconds` aynen döner.
@@ -156,7 +158,21 @@ class _SondurumMixin:
             return self.guncel_gece_ttl_saniye
         if self.guncel_sicak_pencere_baslangic_dk <= simdi.minute <= self.guncel_sicak_pencere_bitis_dk:
             return self.guncel_sicak_ttl_saniye
-        return self.guncel_soguk_ttl_saniye
+        pencere_bitisinden_beri = (simdi.minute - self.guncel_sicak_pencere_bitis_dk) % 60 * 60
+        return min(
+            self.guncel_soguk_ttl_saniye,
+            max(self.guncel_sicak_ttl_saniye, pencere_bitisinden_beri),
+        )
+
+    def _guncel_durum_saklama_ttl(self) -> float:
+        """Dinamik TTL'in günün herhangi bir anında alabileceği en büyük değer."""
+        if self.cache_ttl_seconds <= 0 or not self.guncel_dinamik_ttl_aktif:
+            return self.cache_ttl_seconds
+        return max(
+            self.guncel_sicak_ttl_saniye,
+            self.guncel_soguk_ttl_saniye,
+            self.guncel_gece_ttl_saniye,
+        )
 
     def guncel_durum(self, istasyon_id: int | str) -> dict[str, Any]:
         """Bir istasyon için anlık (güncel) hava durumu verisini döndürür."""
@@ -164,6 +180,7 @@ class _SondurumMixin:
             "sondurumlar",
             {"merkezid": istasyon_id},
             ttl_override=self._guncel_durum_dinamik_ttl(),
+            saklama_ttl=self._guncel_durum_saklama_ttl(),
         )
         if not data:
             raise MGMWeatherError(

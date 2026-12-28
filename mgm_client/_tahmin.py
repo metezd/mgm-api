@@ -17,15 +17,21 @@ class _TahminMixin:
 
     def gunluk_tahmin(self, istasyon_id: int | str) -> list[dict[str, Any]]:
         """Bir istasyon için 5 günlük tahmini gün gün liste olarak döndürür."""
+        # Yanıt "Gun1..Gun5" olarak gelir, tarihler burada bugüne göre atanır.
+        # Gün anahtara girmezse dün cache'lenen yanıt bugünün tarihleriyle
+        # etiketlenir ve tahmin bir gün kayar.
+        bugun = self._yerel_simdi().date()
         data = self._get(
-            "tahminler/gunluk", {"istno": istasyon_id}, ttl_override=self._tahmin_ttl()
+            "tahminler/gunluk",
+            {"istno": istasyon_id},
+            ttl_override=self._tahmin_ttl(),
+            anahtar_ek={"gun": bugun.isoformat()},
         )
         if not data:
             raise MGMWeatherError(
                 f"{istasyon_id} numaralı istasyon için tahmin verisi bulunamadı."
             )
         kayit = data[0]
-        bugun = _dt.date.today()
         sonuc = []
         for gun in range(1, 6):
             kod = kayit.get(f"hadiseGun{gun}")

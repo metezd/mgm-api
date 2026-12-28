@@ -1238,8 +1238,17 @@ class TestGuncelDurumDinamikTTL(unittest.TestCase):
     def test_soguk_pencerede_uzun_ttl_doner(self):
         client = MGMWeather(cache_ttl_seconds=60)
         with patch("mgm_client._dt.datetime") as mock_dt:
-            mock_dt.now.return_value = self._sahte_simdi(40)  # XX:40
+            mock_dt.now.return_value = self._sahte_simdi(50)  # XX:50
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_soguk_ttl_saniye)
+            mock_dt.now.return_value = self._sahte_simdi(3)  # yeni saat, pencere henüz açılmadı
+            self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_soguk_ttl_saniye)
+
+    def test_soguk_ttl_sicak_pencerenin_bitisini_asmaz(self):
+        # XX:25'te en fazla 10 dk önceki (XX:15 sonrası) kayıt taze sayılır
+        client = MGMWeather(cache_ttl_seconds=60)
+        with patch("mgm_client._dt.datetime") as mock_dt:
+            mock_dt.now.return_value = self._sahte_simdi(25)
+            self.assertEqual(client._guncel_durum_dinamik_ttl(), 600)
 
     def test_pencere_sinirlari_dahildir(self):
         client = MGMWeather(cache_ttl_seconds=60)
@@ -1248,8 +1257,8 @@ class TestGuncelDurumDinamikTTL(unittest.TestCase):
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_sicak_ttl_saniye)
             mock_dt.now.return_value = self._sahte_simdi(15)  # üst sınır
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_sicak_ttl_saniye)
-            mock_dt.now.return_value = self._sahte_simdi(16)  # sınır dışı
-            self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_soguk_ttl_saniye)
+            mock_dt.now.return_value = self._sahte_simdi(20)  # sınır dışı
+            self.assertEqual(client._guncel_durum_dinamik_ttl(), 300)
 
     def test_cache_kapaliyken_dinamik_ttl_devre_disi(self):
         client = MGMWeather(cache_ttl_seconds=0)
@@ -1278,7 +1287,7 @@ class TestGuncelDurumDinamikTTL(unittest.TestCase):
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_gece_ttl_saniye)
             mock_dt.now.return_value = self._sahte_simdi(dakika=40, saat=5)  # içeride
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_gece_ttl_saniye)
-            mock_dt.now.return_value = self._sahte_simdi(dakika=40, saat=6)  # üst sınır, dışarıda
+            mock_dt.now.return_value = self._sahte_simdi(dakika=50, saat=6)  # üst sınır, dışarıda
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_soguk_ttl_saniye)
 
     def test_gece_yarisini_saran_ozel_pencere_dogru_calisir(self):
@@ -1290,7 +1299,7 @@ class TestGuncelDurumDinamikTTL(unittest.TestCase):
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_gece_ttl_saniye)
             mock_dt.now.return_value = self._sahte_simdi(dakika=40, saat=2)  # 22-06 içinde
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_gece_ttl_saniye)
-            mock_dt.now.return_value = self._sahte_simdi(dakika=40, saat=12)  # dışında
+            mock_dt.now.return_value = self._sahte_simdi(dakika=50, saat=12)  # dışında
             self.assertEqual(client._guncel_durum_dinamik_ttl(), client.guncel_soguk_ttl_saniye)
 
     def test_guncel_durum_dinamik_ttlyi_gete_iletir(self):
@@ -1305,6 +1314,135 @@ class TestGuncelDurumDinamikTTL(unittest.TestCase):
             client.guncel_durum(123)
             _, kwargs = mock_get.call_args
             self.assertEqual(kwargs.get("ttl_override"), 999)
+
+
+class _SahteSaat:
+    """time.time, time.monotonic ve _yerel_simdi'yi birlikte ilerletir."""
+
+    def __init__(self, baslangic: str):
+        self.ayarla(baslangic)
+
+    def ayarla(self, zaman: str):
+        self.simdi = _dt.datetime.fromisoformat(zaman + "+03:00")
+
+    def __enter__(self):
+        gercek_datetime = _dt.datetime
+        saat = self
+
+        class _SahteDatetime(gercek_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return saat.simdi.astimezone(tz)
+
+        self._yamalar = [
+            patch("mgm_client._base.time.time", lambda: self.simdi.timestamp()),
+            patch("mgm_client._base.time.monotonic", lambda: self.simdi.timestamp()),
+            patch("mgm_client._dt.datetime", _SahteDatetime),
+        ]
+        for yama in self._yamalar:
+            yama.start()
+        return self
+
+    def __exit__(self, *_):
+        for yama in reversed(self._yamalar):
+            yama.stop()
+
+
+class TestCacheSaklamaOmru(unittest.TestCase):
+    """Kayıtlar, çağrıya özel TTL dolana kadar gerçekten saklanır."""
+
+    def _yukleyici(self):
+        self.yukleme = 0
+
+        def loader():
+            self.yukleme += 1
+            return {"n": self.yukleme}
+
+        return loader
+
+    def test_uzun_ttl_boyunca_bellekte_tekrar_yuklenmez(self):
+        client = MGMWeather(cache_ttl_seconds=60)
+        loader = self._yukleyici()
+        with _SahteSaat("2026-12-28T12:00:00") as saat:
+            for zaman in ("12:00:00", "12:10:00", "14:59:00"):
+                saat.ayarla(f"2026-12-28T{zaman}")
+                client._cached_get("a:b:mgm:k", loader, ttl_override=10800)
+            self.assertEqual(self.yukleme, 1)
+            saat.ayarla("2026-12-28T15:10:00")  # TTL + SWR doldu
+            client._cached_get("a:b:mgm:k", loader, ttl_override=10800)
+            self.assertEqual(self.yukleme, 2)
+
+    def test_redise_ttl_ve_swr_toplamiyla_yazilir(self):
+        for lkg_aktif in (True, False):
+            with self.subTest(lkg_aktif=lkg_aktif):
+                redis_client = MagicMock()
+                redis_client.get.return_value = None
+                client = MGMWeather(
+                    cache_ttl_seconds=60, redis_client=redis_client, lkg_aktif=lkg_aktif
+                )
+                client._cached_get("a:b:mgm:k", self._yukleyici(), ttl_override=1800)
+                yazan = redis_client.pipeline.return_value if lkg_aktif else redis_client
+                self.assertEqual(yazan.setex.call_args_list[0].args[1], 1800 + 300)
+
+    def test_ttl_verilmezse_statik_omur_kullanilir(self):
+        redis_client = MagicMock()
+        redis_client.get.return_value = None
+        client = MGMWeather(cache_ttl_seconds=60, redis_client=redis_client, lkg_aktif=False)
+        client._cached_get("a:b:mgm:k", self._yukleyici())
+        self.assertEqual(redis_client.setex.call_args.args[1], 360)
+
+    def _guncel_istek_sayilari(self, zamanlar):
+        client = MGMWeather(timeout=1, retry_total=0)
+        client.session = _CountingSession([{"sicaklik": 20.0, "hadiseKodu": "A"}])
+
+        # SWR yenilemesini eşzamanlı çalıştır ki sayım deterministik olsun
+        def _hemen(key, loader, omur=None):
+            client._cache_set(key, loader(), omur)
+            client._renew_release(key)
+
+        sayilar = []
+        with (
+            patch.object(client, "_arka_planda_yenile", _hemen),
+            _SahteSaat(f"2026-12-28T{zamanlar[0]}") as saat,
+        ):
+            for zaman in zamanlar:
+                saat.ayarla(f"2026-12-28T{zaman}")
+                client.guncel_durum(1)
+                sayilar.append(client.session.calls)
+        return sayilar
+
+    def test_guncel_durum_saat_ortasinda_tekrar_cekilmez(self):
+        self.assertEqual(
+            self._guncel_istek_sayilari(["14:16:00", "14:25:00", "14:40:00", "14:45:00"]), [1, 1, 1, 1]
+        )
+
+    def test_guncel_durum_yeni_olcum_penceresinden_sonra_eski_kaydi_taze_saymaz(self):
+        # 14:04'teki kayıt 30 dk'dan genç olsa da 14:20'de yenilenmeli
+        self.assertEqual(self._guncel_istek_sayilari(["14:04:00", "14:20:00"]), [1, 2])
+
+    def test_gunluk_tahmin_gece_yarisindan_sonra_yeniden_cekilir(self):
+        client = MGMWeather(timeout=1, retry_total=0)
+        client.session = _CountingSession([{"hadiseGun1": "A"}])
+        with _SahteSaat("2026-12-28T23:50:00") as saat:
+            self.assertEqual(client.gunluk_tahmin(1)[0]["tarih"], "2026-12-28")
+            saat.ayarla("2026-12-29T00:05:00")
+            self.assertEqual(client.gunluk_tahmin(1)[0]["tarih"], "2026-12-29")
+            self.assertEqual(client.session.calls, 2)
+            saat.ayarla("2026-12-29T02:30:00")  # UTC'de hâlâ 28 Aralık
+            self.assertEqual(client.gunluk_tahmin(1)[0]["tarih"], "2026-12-29")
+            self.assertEqual(client.session.calls, 2)
+
+    def test_gun_bilgisi_mgmye_gonderilmez(self):
+        client = MGMWeather(timeout=1, retry_total=0)
+        client.session = MagicMock()
+        client.session.get.return_value = _DummyResponse([{"hadiseGun1": "A"}])
+        client.gunluk_tahmin(1)
+        self.assertEqual(client.session.get.call_args.kwargs["params"], {"istno": 1})
+
+    def test_zaman_dilimi_cozulemezse_tahmin_yine_calisir(self):
+        client = MGMWeather(timeout=1, retry_total=0, guncel_zaman_dilimi="Gecersiz/Bolge")
+        client.session = _CountingSession([{"hadiseGun1": "A"}])
+        self.assertEqual(len(client.gunluk_tahmin(1)), 5)
 
 
 class TestTahminAyriTTL(unittest.TestCase):
@@ -2025,6 +2163,26 @@ class TestHavaKalitesi(unittest.TestCase):
         self.assertEqual(sonuc["pm25"], 15.0)
         self.assertEqual(sonuc["kaynaklar"]["pm25"], "open-meteo")
         self.assertEqual(sonuc["istasyon"]["ad"], "Kadıköy İstasyonu")
+
+    def test_ibb_olcumu_ttl_boyunca_cachelenir_ve_istanbul_saatiyle_sorulur(self):
+        client = MGMWeather(timeout=1, retry_total=0)
+        client.session = MagicMock()
+        client.session.get.return_value = _DummyResponse(_ibb_olcum_yuku())
+        with _SahteSaat("2026-12-28T12:00:00") as saat:
+            client._ibb_olcum("TR001")
+            params = client.session.get.call_args.kwargs["params"]
+            self.assertEqual(params["StartDate"], "28.12.2026 09:00:00")
+            self.assertEqual(params["EndDate"], "28.12.2026 12:00:00")
+
+            saat.ayarla("2026-12-28T12:09:00")
+            client._ibb_olcum("TR001")
+            self.assertEqual(client.session.get.call_count, 1)
+            client._ibb_olcum("TR002")  # başka istasyon ayrı kayıt
+            self.assertEqual(client.session.get.call_count, 2)
+
+            saat.ayarla("2026-12-28T12:20:00")  # TTL + SWR doldu
+            client._ibb_olcum("TR001")
+            self.assertEqual(client.session.get.call_count, 3)
 
     def test_ibb_olcumu_basarisiz_olunca_open_meteoya_dusulur(self):
         session = _KaliteDenizUrlSession(

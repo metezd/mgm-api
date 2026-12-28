@@ -27,7 +27,7 @@ Eşzamanlı yüksek trafik altında sistem performansını korumak için önbell
 
 ## Son Bilinen İyi Değer (LKG — Last-Known-Good)
 
-Normal önbellekten (`MGM_CACHE_TTL` + `MGM_STALE_WHILE_REVALIDATE`, varsayılan toplam 6 dakika) **tamamen ayrı**, çok daha uzun ömürlü bir son çare katmanı. Amaç: uygulama, MGM'nin normal SWR penceresinden daha uzun süren kesintilerinde bile tamamen "çevrimdışı" görünmesin.
+Normal önbellekten (`MGM_CACHE_TTL` + `MGM_STALE_WHILE_REVALIDATE`, varsayılan toplam 6 dakika; tahmin gibi kendi TTL'i olan verilerde o TTL + SWR) **tamamen ayrı**, çok daha uzun ömürlü bir son çare katmanı. Amaç: uygulama, MGM'nin normal SWR penceresinden daha uzun süren kesintilerinde bile tamamen "çevrimdışı" görünmesin.
 
 * **Ne zaman devreye girer:** Yalnızca hem taze hem bayat (SWR) dönem tükenip gerçek MGM isteği de başarısız olduğunda — yani sistem zaten hata döndürmek üzereyken, hata fırlatmadan hemen önce son çare olarak kontrol edilir. Normal taze/bayat cache akışını hiçbir şekilde etkilemez.
 * **Ömrü (`MGM_LKG_TTL_SANIYE`, varsayılan 10800 = 3 saat):** Kasıtlı olarak 24 saat gibi uzun değil — hava durumu saatler içinde anlamlı şekilde değişebileceği için "dünün havası"nı güncelmiş gibi sunmak yanıltıcı olurdu. 3 saat, mevcut `tahmin_ttl_saniye` (5 günlük tahmin önbellek süresi) ile aynı değer — projede zaten "bu kadarlık bir bayatlık kabul edilebilir" kararı verilmiş bir eşik.
@@ -80,10 +80,10 @@ Prometheus metrikleri için [monitoring.md](monitoring.md#kaynak-sağlık-metrik
 
 ## Dinamik TTL Yapılandırması (`guncel_durum`, Deneysel)
 
-MGM istasyon ölçümleri, gözlemsel olarak genellikle her saat başını birkaç dakika geçe (örn. 14:08, 15:07) güncellenmektedir. Bu döngüyü yakalamak için yalnızca `guncel_durum()` uç noktasında zamana duyarlı dinamik TTL uygulanır (İl listesi, tahmin ve geocoding verileri statik `MGM_CACHE_TTL` kullanmaya devam eder).
+MGM istasyon ölçümleri, gözlemsel olarak genellikle her saat başını birkaç dakika geçe (örn. 14:08, 15:07) güncellenmektedir. Bu döngüyü yakalamak için yalnızca `guncel_durum()` uç noktasında zamana duyarlı dinamik TTL uygulanır (tahmin, deniz, hava kalitesi gibi veriler kendi sabit TTL'lerini, il listesi ve geocoding `MGM_CACHE_TTL`'i kullanır).
 
 * **Sıcak Pencere (`MGM_GUNCEL_SICAK_TTL_SANIYE` - Varsayılan: 120):** Saat başlarındaki veri değişimlerini hızlıca yakalamak için TTL kısa tutulur.
-* **Soğuk Pencere (`MGM_GUNCEL_SOGUK_TTL_SANIYE` - Varsayılan: 1800):** MGM'nin veri yayınlamadığı saat ortalarında gereksiz ağ isteklerini ve revalidation işlemlerini azaltmak için TTL 30 dakikaya uzatılır. 
+* **Soğuk Pencere (`MGM_GUNCEL_SOGUK_TTL_SANIYE` - Varsayılan: 1800):** MGM'nin veri yayınlamadığı saat ortalarında gereksiz ağ isteklerini ve revalidation işlemlerini azaltmak için TTL 30 dakikaya uzatılır. Üst sınır, son sıcak pencerenin bitişinden bu yana geçen süredir: 14:04'te alınan ölçüm 14:20'de taze sayılmaz, 14:16'da alınan sayılır.
 * **Zaman Bazlı Hesaplama:** TTL, verinin yazıldığı an değil, okunduğu anki saate göre (`Europe/Istanbul` saat diliminde) hesaplanır. Yeni bir saate geçildiğinde kayıt otomatik olarak bayat kabul edilir ve revalidation tetiklenir. Bu işlem için standart Python kütüphanesi `zoneinfo` ve `tzdata` bağımlılığı kullanılır.
 * **Kapatma:** `MGM_CACHE_TTL=0` veya `MGM_GUNCEL_DINAMIK_TTL=0` ayarlanarak dinamik TTL devre dışı bırakılabilir, bu durumda statik TTL geçerli olur.
 

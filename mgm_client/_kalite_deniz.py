@@ -212,14 +212,15 @@ class _KaliteDenizMixin:
         şekilde değişirse MGMWeatherError fırlatılır ve çağıran taraf
         `hava_kalitesi` Open-Meteo'ya düşer.
         """
-        simdi = _dt.datetime.now()
+        simdi = self._yerel_simdi()
         baslangic = simdi - _dt.timedelta(hours=3)
         params = {
             "StationId": istasyon_id,
             "StartDate": baslangic.strftime("%d.%m.%Y %H:%M:%S"),
             "EndDate": simdi.strftime("%d.%m.%Y %H:%M:%S"),
         }
-        cache_key = self._cache_key("ibb-hk-olcum", params)
+        # Tarih aralığı saniye içerir; anahtara girerse her istek ıskalar
+        cache_key = self._cache_key("ibb-hk-olcum", {"StationId": istasyon_id})
 
         def loader() -> dict[str, Any]:
             try:
