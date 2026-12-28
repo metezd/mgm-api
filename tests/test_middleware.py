@@ -1,5 +1,6 @@
 import ipaddress
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -265,6 +266,29 @@ class TestWaitressIstemciIp(unittest.TestCase):
                 timeout=5,
             ).text
         finally:
+            sunucu.close()
+
+    def test_yavas_istekler_digerlerini_bekletmez(self):
+        serbest = threading.Event()
+        wsgi = Flask(__name__)
+        wsgi.add_url_rule("/yavas", "yavas", lambda: str(serbest.wait(10)))
+        wsgi.add_url_rule("/hizli", "hizli", lambda: "ok")
+        sunucu = create_server(wsgi, host="127.0.0.1", port=0, **app_module._waitress_ayarlari())
+        threading.Thread(target=sunucu.run, daemon=True).start()
+        kok = f"http://127.0.0.1:{sunucu.effective_port}"
+        yavaslar = [
+            threading.Thread(target=requests.get, args=(f"{kok}/yavas",), kwargs={"timeout": 15})
+            for _ in range(8)
+        ]
+        try:
+            for thread in yavaslar:
+                thread.start()
+            time.sleep(0.2)
+            self.assertEqual(requests.get(f"{kok}/hizli", timeout=3).text, "ok")
+        finally:
+            serbest.set()
+            for thread in yavaslar:
+                thread.join(15)
             sunucu.close()
 
     def test_guvenilen_proxy_arkasinda_gercek_ip_bulunur(self):

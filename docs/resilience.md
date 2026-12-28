@@ -238,6 +238,7 @@ Uygulamanın ağ üzerinde nasıl ayağa kalkacağını ve hangi sunucu motorunu
 | `APP_HOST` | `0.0.0.0` (Docker) / `127.0.0.1` (Yerel) |
 | `APP_PORT` | `5000` |
 | `APP_SERVER` | `waitress` |
+| `APP_WAITRESS_THREADS` | `16` |
 | `FLASK_DEBUG` | *(Sadece `APP_SERVER=flask` iken aktiftir)* |
 
 ## Paylaşılan Thread Havuzu (`/toplu`, `/favoriler/<liste_id>`)

@@ -43,6 +43,10 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
   her kaydı ayrı işler: bir kaydın hatası diğerlerini durdurmaz, sayısı yanıtta
   `degerlendirilemeyen` alanında döner.
 
+- **Sunucu thread sayısı:** Waitress artık 4 yerine 16 thread ile çalışır
+  (`APP_WAITRESS_THREADS`). Yavaş birkaç istek `/health` dahil diğer istekleri
+  bekletmez.
+
 - **Kaynak sağlığı — dış servislerin ayrı ayrı izlenmesi:**
   1. `GET /health/kaynaklar`: MGM, Open-Meteo, Nominatim, İBB, sunrise-sunset ve
      Piri Reis için pasif sağlık özeti (`durum`: bilinmiyor | ok | kararsiz | hata,
