@@ -20,6 +20,7 @@ Kaynak: tests/ klasörüne bu haliyle konur, `python -m unittest discover -s tes
 import threading
 import time
 import unittest
+from typing import ClassVar
 
 import requests
 
@@ -86,12 +87,6 @@ _BAKIRKOY = [
     {"il": "İstanbul", "ilce": "Bakırköy", "istasyonId": 17062, "enlem": 40.98, "boylam": 28.87}
 ]
 _SONDURUM_MGM = [{"sicaklik": 25.0, "hadiseKodu": "A", "veriZamani": "x"}]
-_GUN_DOGUMU = {
-    "results": {
-        "sunrise": "2026-08-15T03:00:00+00:00",
-        "sunset": "2026-08-15T16:00:00+00:00",
-    }
-}
 
 
 def _open_meteo_yuku(sicaklik=19.9):
@@ -114,7 +109,6 @@ def _tam_saglikli_session(**ekstra):
         "merkezler": _BAKIRKOY,
         "sondurumlar": _SONDURUM_MGM,
         "tahminler/gunluk": [],
-        "sunrise-sunset": _GUN_DOGUMU,
         "api.open-meteo.com": _open_meteo_yuku(),
     }
     davranislar.update(ekstra)
@@ -489,124 +483,64 @@ class TestE2EDevreKesici(_E2ETabani):
         self.assertEqual(veri["circuit_breaker"], "kapali")
 
 
-# ---------------------------------------------------------------- 4) Nominatim
-#
-# Desenler TestKonumCozumleyici'den birebir alındı
+# ---------------------------------------------------------------- 4) Konum
 
 
-def _konum_session(nominatim_adres=None, nominatim_hata=False, merkezler_davranisi=None, **ekstra):
-    """test_mgm_client.py::_KonumSession ile aynı sözleşme: nominatim_adres=None
-    -> adres bulunamadı, nominatim_hata=True -> Nominatim'e bağlanılamadı."""
-    def nominatim(_params=None):
-        if nominatim_hata:
-            return _kesinti()
-        if nominatim_adres is None:
-            return {}  # "address" alanı yok
-        return {"address": nominatim_adres}
+def _konum_session(lokasyon):
+    return _E2ESession(
+        {
+            "merkezler/lokasyon": lokasyon,
+            "sondurumlar": _SONDURUM_MGM,
+            "tahminler/gunluk": [],
+            "api.open-meteo.com": _open_meteo_yuku(),
+        }
+    )
 
-    def merkezler(params):
-        anahtar = (params.get("il"), params.get("ilce"))
-        return (merkezler_davranisi or {}).get(anahtar, [])
 
-    davranislar = {
-        "nominatim.openstreetmap.org": nominatim,
-        "merkezler": merkezler,
-        "sondurumlar": _SONDURUM_MGM,
-        "tahminler/gunluk": [],
-        "sunrise-sunset": _GUN_DOGUMU,
-        "api.open-meteo.com": _open_meteo_yuku(),
+class _Yanit400:
+    status_code = 400
+
+
+class TestE2EKonum(_E2ETabani):
+    _KADIKOY: ClassVar[dict] = {
+        "il": "İstanbul", "ilce": "Kadıköy", "merkezId": 93409, "enlem": 40.99, "boylam": 29.02,
     }
-    davranislar.update(ekstra)
-    return _E2ESession(davranislar)
 
+    def test_konum_mgm_ile_cozulur_ve_tekrar_sorulmaz(self):
+        session = _konum_session(self._KADIKOY)
+        self.kur(session, cache_ttl_seconds=60)
 
-class TestE2ENominatim(_E2ETabani):
-    def test_konum_nominatim_ve_mgm_ile_cozulur(self):
-        # test_nominatim_mgmde_bulunan_ilceyi_dogru_cozer ile aynı senaryo
-        session = _konum_session(
-            nominatim_adres={"state": "İstanbul", "county": "Kadıköy"},
-            merkezler_davranisi={
-                ("istanbul", "kadikoy"): [
-                    {"il": "İstanbul", "ilce": "Kadıköy", "istasyonId": 93409,
-                     "enlem": 40.99, "boylam": 29.02}
-                ],
-            },
-        )
-        self.kur(session, cache_ttl_seconds=0)
+        for _ in range(2):
+            resp = self.client.get("/konum?lat=40.99&lon=29.02")
+            self.assertEqual(resp.status_code, 200)
+        veri = resp.get_json()["veri"]
+        self.assertEqual((veri["yontem"], veri["ilce"]), ("mgm-konum", "Kadıköy"))
+        self.assertEqual(veri["guncel"]["kaynak"], "mgm")
+        self.assertEqual(session.sayi("merkezler/lokasyon"), 1)
+
+    def test_mgm_cokerse_open_meteoya_duser(self):
+        self.kur(_konum_session(_kesinti()), cache_ttl_seconds=0)
 
         resp = self.client.get("/konum?lat=40.99&lon=29.02")
-
-        self.assertEqual(resp.status_code, 200)
-        veri = resp.get_json()["veri"]
-        self.assertEqual(veri["durum"], "cozuldu")
-        self.assertEqual(veri["yontem"], "nominatim-mgm")
-        self.assertEqual(veri["il"], "İstanbul")
-        self.assertEqual(veri["ilce"], "Kadıköy")
-        self.assertEqual(veri["guncel"]["kaynak"], "mgm")
-
-    def test_nominatim_adres_bulamazsa_dogrudan_open_meteoya_duser(self):
-        # test_nominatim_adres_bulamazsa_dogrudan_open_meteoya_duser
-        session = _konum_session(nominatim_adres=None)
-        self.kur(session, cache_ttl_seconds=0)
-
-        resp = self.client.get("/konum?lat=36.0&lon=30.0")
-
-        self.assertEqual(resp.status_code, 200)
-        veri = resp.get_json()["veri"]
-        self.assertEqual(veri["yontem"], "open-meteo-dogrudan")
-        self.assertIsNone(veri["il"])
-        self.assertEqual(veri["guncel"]["kaynak"], "open-meteo")
-
-    def test_nominatim_cokerse_mgmye_hic_gidilmeden_open_meteoya_duser(self):
-        # test_nominatim_cokerse_mgm_denenmeden_open_meteoya_duser
-        session = _konum_session(nominatim_hata=True)
-        self.kur(session, cache_ttl_seconds=0)
-
-        resp = self.client.get("/konum?lat=41.0&lon=29.0")
 
         self.assertEqual(resp.status_code, 200)  # 5xx'e çökmemeli
         veri = resp.get_json()["veri"]
         self.assertEqual(veri["yontem"], "open-meteo-dogrudan")
-        self.assertEqual(session.sayi("merkezler"), 0)  # MGM'ye hiç gidilmedi
-
-    def test_nominatim_sinir_disi_il_verirse_open_meteoya_duser(self):
-        # test_il_mgmnin_81_il_listesiyle_eslesmezse_open_meteoya_duser: Nominatim
-        # bir adres buluyor ama 81 il listesiyle eşleşmiyor -> ayrı "yontem" etiketi
-        session = _konum_session(nominatim_adres={"state": "Attiki", "county": "Athens"})
-        self.kur(session, cache_ttl_seconds=0)
-
-        resp = self.client.get("/konum?lat=37.98&lon=23.72")
-
-        self.assertEqual(resp.status_code, 200)
-        veri = resp.get_json()["veri"]
-        self.assertEqual(veri["yontem"], "nominatim-open-meteo")
         self.assertEqual(veri["guncel"]["kaynak"], "open-meteo")
 
-    def test_ayni_koordinat_nominatime_tekrar_gitmez(self):
-        # Doğrulandı: _nominatim_ters_geocode sonucu _cached_get ile
-        # "nominatim-reverse" anahtarında cache'leniyor
-        session = _konum_session(
-            nominatim_adres={"state": "İstanbul", "county": "Kadıköy"},
-            merkezler_davranisi={("istanbul", "kadikoy"): [
-                {"il": "İstanbul", "ilce": "Kadıköy", "istasyonId": 93409,
-                 "enlem": 40.99, "boylam": 29.02}
-            ]},
-        )
-        self.kur(session, cache_ttl_seconds=60)
+    def test_mgmnin_reddettigi_koordinatlar_devreyi_acmaz(self):
+        # Kullanıcı girdisi yüzünden dönen 4xx'ler MGM'yi herkese kapatmamalı
+        session = _konum_session({})
+        gercek_get = session.get
 
-        self.client.get("/konum?lat=40.99&lon=29.02")
-        self.client.get("/konum?lat=40.99&lon=29.02")
+        def get(url, **kwargs):
+            yanit = gercek_get(url, **kwargs)
+            return _Yanit400() if "merkezler/lokasyon" in url else yanit
 
-        self.assertEqual(session.sayi("nominatim.openstreetmap.org"), 1)
-
-    def test_nominatim_hatalari_mgm_devresini_acmaz(self):
-        # Doğrulandı: devre kesici yalnızca MGMWeather._get() içinde (MGM
-        # çağrılarında) devreye giriyor; Nominatim/Open-Meteo doğrudan
-        # session.get çağırdığı için bu hatalar breaker'a hiç yazılmıyor
-        session = _konum_session(nominatim_hata=True)
+        session.get = get
         self.kur(session, cache_ttl_seconds=60, circuit_breaker_failure_threshold=3)
 
-        for i in range(6):  # her seferinde farklı koordinat -> cache'e takılmaz
+        for i in range(6):
             resp = self.client.get(f"/konum?lat=41.{i}&lon=29.{i}")
             self.assertEqual(resp.status_code, 200)
 

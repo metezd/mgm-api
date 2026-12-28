@@ -59,6 +59,33 @@ paths:
                       listeId: { type: string }
                       manage_token: { type: string }
                       read_token: { type: string }
+  /ilceler/{il}:
+    get:
+      tags: [iller]
+      summary: Bir ilin tüm ilçeleri (MGM kataloğu)
+      parameters:
+        - $ref: "#/components/parameters/IlPath"
+      responses:
+        "200":
+          description: Ada göre sıralı ilçe listesi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  basarili: { type: boolean, example: true }
+                  veri:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        merkezId: { type: integer, example: 93409 }
+                        ilce: { type: string, example: Kadıköy }
+                        enlem: { type: number, nullable: true, example: 40.99 }
+                        boylam: { type: number, nullable: true, example: 29.02 }
+        "404":
+          $ref: "#/components/responses/BulunamadiHatasi"
+
   /iller:
     get:
       tags: [iller]
@@ -203,9 +230,9 @@ paths:
       tags: [hava-durumu]
       summary: GPS koordinatından hava durumu
       description: >
-        Enlem ve boylamı OpenStreetMap'in ücretsiz Nominatim servisiyle
-        bir il/ilçe adayına çevirir. MGM'de karşılığı yoksa
-        doğrudan verilen koordinatla Open-Meteo'dan güncel durum döner
+        Koordinata en yakın MGM merkezinin hava durumunu döner. Nokta MGM
+        kapsamı dışındaysa ya da MGM'ye ulaşılamazsa Open-Meteo'dan yalnızca
+        güncel durum gelir. Koordinat ~110 m hassasiyete yuvarlanarak sorulur.
       parameters:
         - name: lat
           in: query
@@ -1021,7 +1048,7 @@ paths:
       tags: [durum]
       summary: Dış kaynak sağlığı
       description: >
-        MGM, Open-Meteo, Nominatim, İBB, sunrise-sunset ve Piri Reis için
+        MGM, Open-Meteo, İBB ve Piri Reis için
         **pasif** sağlık özeti: gerçek trafikte (önbelleğe takılmayıp ağa giden)
         isteklerin sonucu kaynak bazında izlenir, aktif yoklama yapılmaz. Hiç
         istek atılmamış kaynak `bilinmiyor` görünür. Hata mesajı döndürülmez,
@@ -1460,17 +1487,13 @@ components:
               type: string
               enum:
                 [
-                  nominatim-mgm,
-                  nominatim-mgm-il-varsayilan,
-                  nominatim-open-meteo,
+                  mgm-konum,
                   open-meteo-dogrudan,
                 ]
               description: >
-                nominatim-mgm/nominatim-mgm-il-varsayilan: Nominatim ile
-                bulunan il(+ilçe) MGM'de de doğrulandı. 
-                nominatim-open-meteo: Nominatim bir adres buldu ama MGM'de karşılığı yoktu.
-                open-meteo-dogrudan: Nominatim hiç adres bulamadı ya da servise ulaşılamadı.
-              example: nominatim-mgm
+                mgm-konum: koordinata en yakın MGM merkezi kullanıldı.
+                open-meteo-dogrudan: nokta MGM kapsamı dışında ya da MGM'ye ulaşılamadı.
+              example: mgm-konum
 
     AramaBelirsiz:
       type: object
@@ -1533,7 +1556,7 @@ components:
           example: []
         kaynaklar:
           type: object
-          description: "Anahtarlar: mgm, open-meteo, nominatim, ibb, sunrise-sunset, piri-reis"
+          description: "Anahtarlar: mgm, open-meteo, ibb, piri-reis"
           additionalProperties:
             $ref: "#/components/schemas/KaynakDurumu"
 

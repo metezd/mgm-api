@@ -146,41 +146,6 @@ class TestMGMClientUnit(unittest.TestCase):
         with self.assertRaises(MGMWeatherError):
             client._cache_set("schema-key", "kullanici verisi")
 
-    def test_gun_dogumu_batimi_ayni_konum_icin_cache_lenir(self):
-        payload = {
-            "results": {
-                "sunrise": "2026-08-14T04:00:00+00:00",
-                "sunset": "2026-08-14T18:30:00+00:00",
-            }
-        }
-        client = MGMWeather(cache_ttl_seconds=3600)
-        fake_session = _CountingSession(payload)
-        client.session = fake_session
-
-        ilk = client.gun_dogumu_batimi(40.98, 29.02)
-        ikinci = client.gun_dogumu_batimi(40.98, 29.02)
-
-        self.assertEqual(fake_session.calls, 1)
-        self.assertEqual(ilk, ikinci)
-        self.assertEqual(ilk["gunDogumu"], "07:00")
-        self.assertEqual(ilk["gunBatimi"], "21:30")
-
-    def test_gun_dogumu_batimi_farkli_konumda_istek_tekrarlanir(self):
-        payload = {
-            "results": {
-                "sunrise": "2026-08-14T04:00:00+00:00",
-                "sunset": "2026-08-14T18:30:00+00:00",
-            }
-        }
-        client = MGMWeather(cache_ttl_seconds=3600)
-        fake_session = _CountingSession(payload)
-        client.session = fake_session
-
-        client.gun_dogumu_batimi(40.98, 29.02)
-        client.gun_dogumu_batimi(41.02, 28.97)
-
-        self.assertEqual(fake_session.calls, 2)
-
 
 class _SinirliYanitliSession:
     """İlk N istekte farklı, sonrasında aynı yükü döndüren sahte oturum.
@@ -847,12 +812,6 @@ class TestOpenMeteoFallback(unittest.TestCase):
                 "sondurumlar": requests.ConnectionError("mgm çöktü"),
                 "tahminler/gunluk": requests.ConnectionError("mgm çöktü"),
                 "open-meteo.com": _open_meteo_basarili_yuk(sicaklik=19.9),
-                "sunrise-sunset.org": {
-                    "results": {
-                        "sunrise": "2026-08-15T03:00:00+00:00",
-                        "sunset": "2026-08-15T16:00:00+00:00",
-                    }
-                },
             }
         )
         client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
@@ -985,7 +944,10 @@ class _AkilliAramaSession:
     oturumda birleştirir. Her testin ihtiyacına göre `merkezler_davranisi`
     ve `geocode_sonucu`/`geocode_sorgu_bazli` enjekte edilir."""
 
-    def __init__(self, merkezler_davranisi=None, geocode_sonucu=None, geocode_sorgu_bazli=None):
+    def __init__(
+        self, merkezler_davranisi=None, geocode_sonucu=None, geocode_sorgu_bazli=None, ilce_katalogu=()
+    ):
+        self.ilce_katalogu = list(ilce_katalogu)
         # merkezler_davranisi: {(il, ilce_veya_None): [kayit, ...]}
         # geocode_sorgu_bazli verilirse (sorgu_metni -> sonuç_listesi)
         # geocode_sonucu'ndan önceliklidir, sorgu metnine göre farklı
@@ -1003,6 +965,8 @@ class _AkilliAramaSession:
             if sorgu_metni in self.geocode_sorgu_bazli:
                 return _DummyResponse({"results": self.geocode_sorgu_bazli[sorgu_metni]})
             return _DummyResponse({"results": self.geocode_sonucu})
+        if "meteoalarm/towns" in url:
+            return _DummyResponse(self.ilce_katalogu)
         if "merkezler" in url:
             anahtar = (params.get("il"), params.get("ilce"))
             return _DummyResponse(self.merkezler_davranisi.get(anahtar, []))
@@ -1010,10 +974,6 @@ class _AkilliAramaSession:
             return _DummyResponse([{"sicaklik": 20.0, "hadiseKodu": "A", "veriZamani": "x"}])
         if "tahminler/gunluk" in url:
             return _DummyResponse([])
-        if "sunrise-sunset" in url:
-            return _DummyResponse(
-                {"results": {"sunrise": "2026-08-15T03:00:00+00:00", "sunset": "2026-08-15T16:00:00+00:00"}}
-            )
         if "api.open-meteo.com" in url:  # güncel durum
             return _DummyResponse(_open_meteo_basarili_yuk())
         raise AssertionError(f"Beklenmeyen URL: {url} params={params}")
@@ -1727,241 +1687,157 @@ class TestUyarilar(unittest.TestCase):
             client.uyarilar()
 
 
-class _KonumSession:
-    """/konum için gereken tüm dış servisleri (Nominatim ters geocoding,
-    MGM merkezler/sondurumlar/tahminler, Open-Meteo current) tek bir
-    sahte oturumda birleştirir."""
-
-    def __init__(self, nominatim_adres=None, merkezler_davranisi=None, nominatim_hata=False):
-        self.nominatim_adres = nominatim_adres  # None -> adres bulunamadı
-        self.nominatim_hata = nominatim_hata  # True -> Nominatim'e bağlanılamadı
-        self.merkezler_davranisi = merkezler_davranisi or {}
-        self.calls: list[tuple] = []
-
-    def get(self, url, params=None, headers=None, **kwargs):
-        params = dict(params or {})
-        self.calls.append((url, params))
-        if "nominatim.openstreetmap.org" in url:
-            if self.nominatim_hata:
-                raise requests.ConnectionError("Nominatim'e ulaşılamadı (simülasyon)")
-            if self.nominatim_adres is None:
-                return _DummyResponse({})  # address alanı yok
-            return _DummyResponse({"address": self.nominatim_adres})
-        if "merkezler" in url:
-            anahtar = (params.get("il"), params.get("ilce"))
-            return _DummyResponse(self.merkezler_davranisi.get(anahtar, []))
-        if "sondurumlar" in url:
-            return _DummyResponse([{"sicaklik": 20.0, "hadiseKodu": "A", "veriZamani": "x"}])
-        if "tahminler/gunluk" in url:
-            return _DummyResponse([])
-        if "sunrise-sunset" in url:
-            return _DummyResponse(
-                {"results": {"sunrise": "2026-08-15T03:00:00+00:00", "sunset": "2026-08-15T16:00:00+00:00"}}
-            )
-        if "api.open-meteo.com" in url:
-            return _DummyResponse(_open_meteo_basarili_yuk())
-        raise AssertionError(f"Beklenmeyen URL: {url} params={params}")
+_KADIKOY = {
+    "il": "İstanbul", "ilce": "Kadıköy", "ilPlaka": 34, "merkezId": 93409,
+    "gunlukTahminIstNo": 93409, "saatlikTahminIstNo": None, "enlem": 40.99, "boylam": 29.02,
+}
 
 
 class TestKonumCozumleyici(unittest.TestCase):
-    """hava_durumu_konum()'un Nominatim -> MGM -> Open-Meteo zincirini
-    doğru sırayla denediğini doğrular."""
+    """hava_durumu_konum(): önce MGM'nin koordinat servisi, kapsam dışında ya
+    da hatada Open-Meteo."""
 
-    def test_nominatim_mgmde_bulunan_ilceyi_dogru_cozer(self):
-        session = _KonumSession(
-            nominatim_adres={"state": "İstanbul", "county": "Kadıköy"},
-            merkezler_davranisi={
-                ("istanbul", "kadikoy"): [
-                    {"il": "İstanbul", "ilce": "Kadıköy", "istasyonId": 93409,
-                     "enlem": 40.99, "boylam": 29.02}
-                ],
-            },
+    def _client(self, lokasyon, **ayarlar):
+        client = MGMWeather(**{"cache_ttl_seconds": 0, "timeout": 1, "retry_total": 0, **ayarlar})
+        client.session = _YolSession(
+            {
+                "/merkezler/lokasyon": lokasyon,
+                "/sondurumlar": [{"sicaklik": 20.0, "hadiseKodu": "A", "veriZamani": "x"}],
+                "/tahminler/gunluk": [],
+                "/v1/forecast": _open_meteo_basarili_yuk(),
+            }
         )
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(40.99, 29.02)
-        self.assertEqual(sonuc["durum"], "cozuldu")
-        self.assertEqual(sonuc["yontem"], "nominatim-mgm")
-        self.assertEqual(sonuc["il"], "İstanbul")
-        self.assertEqual(sonuc["ilce"], "Kadıköy")
-        self.assertEqual(sonuc["guncel"]["kaynak"], "mgm")
-
-    def test_ilce_alani_farkli_isimde_gelse_de_denenir(self):
-        # Nominatim bazı bölgelerde 'county' yerine 'town'/'suburb' gibi
-        # farklı alan adları kullanabiliyor, hepsi sırayla denenmeli.
-        session = _KonumSession(
-            nominatim_adres={"state": "İstanbul", "town": "Beşiktaş"},
-            merkezler_davranisi={
-                ("istanbul", "besiktas"): [
-                    {"il": "İstanbul", "ilce": "Beşiktaş", "istasyonId": 93410,
-                     "enlem": 41.04, "boylam": 29.01}
-                ],
-            },
-        )
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(41.04, 29.01)
-        self.assertEqual(sonuc["yontem"], "nominatim-mgm")
-        self.assertEqual(sonuc["ilce"], "Beşiktaş")
-
-    def test_mgmde_olmayan_ilce_dogrudan_open_meteoya_duser(self):
-        # Nominatim "Maslak" diyor ama MGM böyle bir ilçe tanımıyor.
-        session = _KonumSession(
-            nominatim_adres={"state": "İstanbul", "suburb": "Maslak"},
-            merkezler_davranisi={},  # MGM boş dönüyor
-        )
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(41.11, 29.02)
-        self.assertEqual(sonuc["durum"], "cozuldu")
-        self.assertEqual(sonuc["yontem"], "nominatim-open-meteo")
-        self.assertEqual(sonuc["guncel"]["kaynak"], "open-meteo")
-        self.assertEqual(sonuc["tahmin"], [])
-        self.assertEqual(sonuc["il"], "İstanbul")
-        self.assertEqual(sonuc["ilce"], "Maslak")
-
-    def test_nominatim_adres_bulamazsa_dogrudan_open_meteoya_duser(self):
-        session = _KonumSession(nominatim_adres=None)  # deniz ortası vb.
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(36.0, 30.0)
-        self.assertEqual(sonuc["yontem"], "open-meteo-dogrudan")
-        self.assertIsNone(sonuc["il"])
-        self.assertEqual(sonuc["guncel"]["kaynak"], "open-meteo")
-
-    def test_nominatim_cokerse_mgm_denenmeden_open_meteoya_duser(self):
-        session = _KonumSession(nominatim_hata=True)
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(41.0, 29.0)
-        self.assertEqual(sonuc["yontem"], "open-meteo-dogrudan")
-        # MGM'ye hiç merkezler isteği atılmamış olmalı
-        self.assertFalse(any("merkezler" in u for u, _ in session.calls))
-
-    def test_il_mgmnin_81_il_listesiyle_eslesmezse_open_meteoya_duser(self):
-        # Nominatim yurt dışı bir il adı dönerse (örn. sınır ötesi bir
-        # koordinat), 81 il listesiyle eşleşmez. Nominatim yine de bir
-        # adres bulduğu için yontem "nominatim-open-meteo" olur (Nominatim
-        # hiç adres bulamadığı "open-meteo-dogrudan" durumundan bilinçli
-        # olarak ayrı tutuluyor, hangisinin olduğu debug için faydalı).
-        session = _KonumSession(nominatim_adres={"state": "Attiki", "county": "Athens"})
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.hava_durumu_konum(37.98, 23.72)
-        self.assertEqual(sonuc["yontem"], "nominatim-open-meteo")
-        self.assertEqual(sonuc["guncel"]["kaynak"], "open-meteo")
-
-    def test_nominatim_user_agent_gonderilir(self):
-        session = _KonumSession(nominatim_adres=None)
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-        client._nominatim_ters_geocode(41.0, 29.0)
-        # get() çağrısına headers kwarg'ı olarak User-Agent geçirilmiş mi
-        # kontrol etmek için session.get'i sarmalayalım
-        orijinal_get = session.get
-        cagrilar = []
-
-        def sarmalayici(url, params=None, headers=None, **kwargs):
-            cagrilar.append(headers)
-            return orijinal_get(url, params=params, headers=headers, **kwargs)
-
-        session.get = sarmalayici
-        client2 = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client2.session = session
-        client2._nominatim_ters_geocode(42.0, 30.0)
-        self.assertTrue(any(h and "User-Agent" in h for h in cagrilar))
-
-    # --- Nominatim cache: koordinat yuvarlama + "adres yok" sonucu ---
-
-    _ADRES: ClassVar[dict[str, str]] = {"state": "İstanbul", "county": "Kadıköy"}
-
-    def _nominatim_istemci(self, adres):
-        session = _KonumSession(nominatim_adres=adres)
-        client = MGMWeather(cache_ttl_seconds=60, timeout=1, retry_total=0)
-        client.session = session
-        return client, session
+        return client
 
     @staticmethod
-    def _nominatim_istekleri(session):
-        return [params for url, params in session.calls if "nominatim.openstreetmap.org" in url]
+    def _lokasyon_istekleri(client):
+        return [p for url, p in client.session.calls if url.endswith("/merkezler/lokasyon")]
 
-    def test_gps_titremesi_ayni_cache_kaydina_duser(self):
-        # Telefon aynı yerde dururken 5.-7. ondalıkta oynar; ham float anahtarla
-        # her istek Nominatim'e (saniyede 1 istek politikasına rağmen) giderdi.
-        client, session = self._nominatim_istemci(self._ADRES)
+    def test_mgm_merkezi_bulunursa_mgm_verisi_doner(self):
+        client = self._client(_KADIKOY)
+        sonuc = client.hava_durumu_konum(40.985, 29.031)
 
-        for enlem, boylam in [(40.99012, 29.02034), (40.99017, 29.02031), (40.99009, 29.02038)]:
-            self.assertEqual(client._nominatim_ters_geocode(enlem, boylam), self._ADRES)
+        self.assertEqual(sonuc["durum"], "cozuldu")
+        self.assertEqual(sonuc["yontem"], "mgm-konum")
+        self.assertEqual((sonuc["il"], sonuc["ilce"]), ("İstanbul", "Kadıköy"))
+        self.assertEqual(sonuc["guncel"]["kaynak"], "mgm")
+        # İstasyon kaydı elde: ayrıca il/ilçe sorgusu yapılmaz
+        self.assertFalse([u for u, _ in client.session.calls if u.endswith("/merkezler")])
 
-        self.assertEqual(len(self._nominatim_istekleri(session)), 1)
+    def test_liste_bicimindeki_yanit_da_kabul_edilir(self):
+        self.assertEqual(self._client([_KADIKOY]).hava_durumu_konum(40.99, 29.02)["yontem"], "mgm-konum")
 
-    def test_nominatime_yuvarlanmis_koordinat_sorulur(self):
-        client, session = self._nominatim_istemci(self._ADRES)
-
-        client._nominatim_ters_geocode(40.99012, 29.02034)
-
-        (params,) = self._nominatim_istekleri(session)
-        self.assertEqual((params["lat"], params["lon"]), (40.99, 29.02))
-
-    def test_yaklasik_1_km_uzaktaki_noktalar_ayri_kaydedilir(self):
-        # Aşırı yuvarlamaya karşı koruma: 0.009° ≈ 1 km, farklı hücreler olmalı.
-        client, session = self._nominatim_istemci(self._ADRES)
-
-        client._nominatim_ters_geocode(40.990, 29.020)
-        client._nominatim_ters_geocode(40.999, 29.020)
-
-        self.assertEqual(len(self._nominatim_istekleri(session)), 2)
-
-    def test_eksi_sifir_ile_arti_sifir_ayni_anahtara_duser(self):
-        # round(-0.0004, 3) == -0.0 ve json'da "0.0"dan farklı serileşirdi.
-        client, session = self._nominatim_istemci(self._ADRES)
-
-        client._nominatim_ters_geocode(-0.0004, 10.0)
-        client._nominatim_ters_geocode(0.0004, 10.0)
-
-        istekler = self._nominatim_istekleri(session)
-        self.assertEqual(len(istekler), 1)
-        self.assertEqual(str(istekler[0]["lat"]), "0.0")  # "-0.0" değil
-
-    def test_adres_bulunamayinca_cache_acikken_de_none_doner(self):
-        # Eskiden cache açıkken None yazılmaya çalışılır ve MGMWeatherError
-        # fırlardı (cache kapalıyken None dönerdi): docstring ile çelişiyordu.
-        client, _ = self._nominatim_istemci(None)
-
-        self.assertIsNone(client._nominatim_ters_geocode(38.5, 24.0))
-
-    def test_adres_bulunamayan_koordinat_cache_lenir(self):
-        client, session = self._nominatim_istemci(None)
-
-        for _ in range(3):
-            client._nominatim_ters_geocode(38.5, 24.0)
-
-        self.assertEqual(len(self._nominatim_istekleri(session)), 1)
-
-    def test_konum_akisinda_deniz_koordinati_tekrar_sorulmaz(self):
-        client, session = self._nominatim_istemci(None)
-
-        for _ in range(3):
-            sonuc = client.hava_durumu_konum(38.5, 24.0)
+    def test_turkiye_disi_koordinat_mgmye_sorulmaz(self):
+        client = self._client(_KADIKOY)
+        sonuc = client.hava_durumu_konum(37.98, 23.72)  # Atina
 
         self.assertEqual(sonuc["yontem"], "open-meteo-dogrudan")
-        self.assertEqual(len(self._nominatim_istekleri(session)), 1)
+        self.assertEqual(sonuc["guncel"]["kaynak"], "open-meteo")
+        self.assertIsNone(sonuc["il"])
+        self.assertEqual(sonuc["tahmin"], [])
+        self.assertEqual(self._lokasyon_istekleri(client), [])
 
-    def test_nominatim_hatasi_cache_lenmez_sonraki_istek_tekrar_dener(self):
-        # Geçici bir kesinti kalıcı "adres yok" olarak cache'e girmemeli.
-        client, session = self._nominatim_istemci(self._ADRES)
-        session.nominatim_hata = True
-        with self.assertRaises(MGMWeatherError):
-            client._nominatim_ters_geocode(40.99, 29.02)
+    def test_en_yakin_merkez_uzaktaysa_open_meteoya_duser(self):
+        client = self._client(_KADIKOY)
+        self.assertEqual(client.hava_durumu_konum(42.4, 31.5)["yontem"], "open-meteo-dogrudan")
 
-        session.nominatim_hata = False
-        self.assertEqual(client._nominatim_ters_geocode(40.99, 29.02), self._ADRES)
+    def test_merkez_koordinati_yoksa_mesafe_denetlenmez(self):
+        client = self._client({**_KADIKOY, "enlem": 0, "boylam": 0})
+        self.assertEqual(client.hava_durumu_konum(40.99, 29.02)["yontem"], "mgm-konum")
+
+    def test_merkez_bulunamazsa_ya_da_mgm_cokerse_open_meteoya_duser(self):
+        for yanit in ({}, [], requests.ConnectionError("x")):
+            with self.subTest(yanit=yanit):
+                sonuc = self._client(yanit).hava_durumu_konum(40.99, 29.02)
+                self.assertEqual(sonuc["yontem"], "open-meteo-dogrudan")
+
+    def test_koordinat_yuvarlanir_ve_gps_titremesi_cachei_iskalamaz(self):
+        client = self._client(_KADIKOY, cache_ttl_seconds=60)
+        for enlem, boylam in [(40.99012, 29.02034), (40.99017, 29.02031), (40.99009, 29.02038)]:
+            client.hava_durumu_konum(enlem, boylam)
+        self.assertEqual(self._lokasyon_istekleri(client), [{"enlem": 40.99, "boylam": 29.02}])
+
+        client.hava_durumu_konum(40.999, 29.02)  # ~1 km ötesi ayrı kayıt
+        self.assertEqual(len(self._lokasyon_istekleri(client)), 2)
+
+    def test_open_meteoya_da_yuvarlanmis_koordinat_gider(self):
+        client = self._client({})
+        sonuc = client.hava_durumu_konum(-0.0004, 29.123456)
+        (params,) = [p for u, p in client.session.calls if u.endswith("/v1/forecast")]
+        self.assertEqual((str(params["latitude"]), params["longitude"]), ("0.0", 29.123))
+        self.assertEqual(sonuc["boylam"], 29.123456)  # istemci kendi değerini geri alır
+
+    def test_koordinat_loglara_yazilmaz(self):
+        hata = requests.ConnectionError("url: /web/merkezler/lokasyon?enlem=40.988&boylam=29.123")
+        for yanit in (_KADIKOY, hata):
+            with self.subTest(yanit=yanit), self.assertLogs("mgm_client", level="DEBUG") as log:
+                self._client(yanit).hava_durumu_konum(40.98765, 29.12345)
+            metin = "\n".join(log.output)
+            self.assertNotIn("40.98", metin)
+            self.assertNotIn("29.12", metin)
+
+
+class TestIlceler(unittest.TestCase):
+    """ilceler() ve /ara'nın MGM ilçe kataloğunu kullanması."""
+
+    def _client(self, katalog=None):
+        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
+        satirlar = [
+            (93409, 34, "İstanbul", "Kadıköy"), (93421, 34, "İstanbul", "Ümraniye"),
+            (90710, 7, "Antalya", "Kaş"), (94110, 41, "Kocaeli", "İzmit"),
+            (94210, 42, "Konya", "Ereğli"), (96702, 67, "Zonguldak", "Ereğli"),
+            (95301, 53, "Rize", "Rize Merkez"), (93002, 30, "Hakkari", "Yüksekova"),
+        ]
+        kayitlar = [
+            {"merkezId": m, "ilPlaka": p, "il": il, "ilce": ilce, "enlem": 0, "boylam": 0}
+            for m, p, il, ilce in satirlar
+        ]
+        client.session = _AkilliAramaSession(ilce_katalogu=kayitlar if katalog is None else katalog)
+        return client
+
+    def test_ilin_ilceleri_ada_gore_sirali_doner(self):
+        self.assertEqual(
+            self._client().ilceler("istanbul"),
+            [
+                {"merkezId": 93409, "ilce": "Kadıköy", "enlem": None, "boylam": None},
+                {"merkezId": 93421, "ilce": "Ümraniye", "enlem": None, "boylam": None},
+            ],
+        )
+        with self.assertRaises(MGMYerBulunamadiError):
+            self._client().ilceler("Atlantis")
+
+    def test_ilce_adi_benzeyen_ile_cozulmez(self):
+        # Yalnız il listesiyle: Ümraniye->Osmaniye, Kaş->Kars, İzmit->İzmir
+        client = self._client()
+        for sorgu, il in (("Ümraniye", "İstanbul"), ("kas", "Antalya"), ("izmit", "Kocaeli")):
+            with self.subTest(sorgu=sorgu):
+                sonuc = client.akilli_yer_bul(sorgu)
+                self.assertEqual((sonuc["yontem"], sonuc["il"]), ("ilce-eslesme", il))
+
+    def test_yazim_hatasi_en_benzer_ada_gider(self):
+        client = self._client()
+        self.assertEqual(client.akilli_yer_bul("umranye")["ilce"], "Ümraniye")
+        self.assertEqual(client.akilli_yer_bul("istambul")["il"], "İstanbul")
+
+    def test_ayni_adli_ilceler_belirsiz_il_verilince_cozulur(self):
+        client = self._client()
+        sonuc = client.akilli_yer_bul("eregli")
+        self.assertEqual(sonuc["durum"], "belirsiz")
+        self.assertEqual({s["il"] for s in sonuc["secenekler"]}, {"Konya", "Zonguldak"})
+        self.assertEqual(client.akilli_yer_bul("zonguldak/eregli")["il"], "Zonguldak")
+
+    def test_merkez_ilce_ilin_varsayilanina_cozulur(self):
+        sonuc = self._client().akilli_yer_bul("rize merkez")
+        self.assertEqual((sonuc["il"], sonuc["ilce"]), ("Rize", None))
+
+    def test_sapkali_harf_eslesmeyi_bozmaz(self):
+        for sorgu in ("Yüksekova/Hakkâri", "hakkari yuksekova"):
+            self.assertEqual(self._client().akilli_yer_bul(sorgu)["ilce"], "Yüksekova")
+
+    def test_ilce_aramasi_yabanci_servise_gitmez(self):
+        client = self._client()
+        client.akilli_yer_bul("Kadıköy")
+        self.assertFalse([u for u, _ in client.session.calls if "open-meteo" in u])
 
 
 class TestPrometheusMetrikleri(unittest.TestCase):
@@ -2786,37 +2662,35 @@ class TestDonKiragiRiski(unittest.TestCase):
 
 
 class TestGunDogumuBatimi(unittest.TestCase):
-    def test_basarili_yanit_saat_dakika_formatinda_doner(self):
-        yuk = {
-            "results": {
-                "sunrise": "2026-09-20T03:30:00+00:00",
-                "sunset": "2026-09-20T16:45:00+00:00",
-            }
+    def test_astral_kutuphanesiyle_en_fazla_bir_dakika_ayrisir(self):
+        # Beklenenler astral 3.2 ile üretildi
+        client = MGMWeather()
+        beklenen = {
+            (41.01, 28.95, "2026-03-20"): ("07:08", "19:15"),
+            (41.01, 28.95, "2026-06-21"): ("05:32", "20:39"),
+            (41.01, 28.95, "2026-12-28"): ("08:28", "17:42"),
+            (37.57, 43.74, "2026-03-20"): ("06:09", "18:16"),
+            (37.57, 43.74, "2026-06-21"): ("04:44", "19:29"),
+            (37.57, 43.74, "2026-12-28"): ("07:19", "16:53"),
+            (41.68, 26.56, "2026-03-20"): ("07:17", "19:25"),
+            (41.68, 26.56, "2026-06-21"): ("05:39", "20:51"),
+            (41.68, 26.56, "2026-12-28"): ("08:40", "17:50"),
         }
-        session = _CountingSession(yuk)
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
+        for (enlem, boylam, tarih), (dogum, batim) in beklenen.items():
+            with self.subTest(enlem=enlem, tarih=tarih):
+                sonuc = client.gun_dogumu_batimi(enlem, boylam, _dt.date.fromisoformat(tarih))
+                for deger, hedef in ((sonuc["gunDogumu"], dogum), (sonuc["gunBatimi"], batim)):
+                    dakika, hedef_dakika = (int(x[:2]) * 60 + int(x[3:]) for x in (deger, hedef))
+                    self.assertLessEqual(abs(dakika - hedef_dakika), 1)
 
-        sonuc = client.gun_dogumu_batimi(41.0, 29.0)
+    def test_ag_istegi_atmaz(self):
+        client = MGMWeather()
+        client.session = _YolSession({})  # her istek hata verir
+        self.assertRegex(client.gun_dogumu_batimi(41.0, 29.0)["gunDogumu"], r"^\d\d:\d\d$")
 
-        self.assertEqual(sonuc["gunDogumu"], "06:30")  # UTC+3
-        self.assertEqual(sonuc["gunBatimi"], "19:45")
-
-    def test_istek_hatasinda_hata_firlatir(self):
-        session = _AyarlanabilirSession(basarisiz_sayisi=99, payload={})
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
+    def test_gunesin_dogmadigi_yerde_hata_verir(self):
         with self.assertRaises(MGMWeatherError):
-            client.gun_dogumu_batimi(41.0, 29.0)
-
-    def test_beklenmeyen_json_yapisinda_hata_firlatir(self):
-        session = _CountingSession({"beklenmeyen": "yapı"})
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        with self.assertRaises(MGMWeatherError):
-            client.gun_dogumu_batimi(41.0, 29.0)
+            MGMWeather().gun_dogumu_batimi(80.0, 20.0, _dt.date(2026, 12, 21))
 
 
 class TestAyEvresi(unittest.TestCase):

@@ -117,7 +117,7 @@ class _KaynakDurumu:
 
 @dataclass
 class _KaynakSagligi:
-    """Dış kaynakların (MGM, Open-Meteo, Nominatim, ...) pasif sağlık izleyicisi.
+    """Dış kaynakların (MGM, Open-Meteo, İBB, ...) pasif sağlık izleyicisi.
 
     Aktif yoklama yapmaz: yalnızca gerçek trafiğin sonucunu kaydeder.
     Bu yüzden hiç istek atılmamış bir kaynak "bilinmiyor" görünür.

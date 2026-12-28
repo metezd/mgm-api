@@ -7,16 +7,18 @@ from typing import Any
 
 import requests
 
-from ._constants import _tr_normalize
+from ._constants import _tr_normalize, logger
 from ._errors import MGMWeatherError
 from .iller import TURKIYE_ILLERI
 
-# Nominatim'e sorulan ve cache anahtarına giren koordinatın ondalık basamağı.
-# Telefon GPS'i aynı yerde dururken bile 5.-7. basamakta oynar; ham float
-# anahtarla cache isabeti neredeyse hiç olmaz. 3 basamak ≈ 110 m: zoom=10
-# (il/ilçe) çözünürlüğü için yeterince ince, ilçe sınırında yanlış atama riski
-# ihmal edilebilir. Yan etki: üçüncü tarafa giden konum ~110 m hassasiyete iner.
-NOMINATIM_KOORDINAT_BASAMAK = 3
+# Dış servislere giden ve cache anahtarına giren koordinatın ondalık basamağı.
+# Telefon GPS'i aynı yerde dururken bile 5.-7. basamakta oynar; ham koordinatla
+# cache isabeti neredeyse hiç olmaz. 3 basamak ≈ 110 m, hava durumu için yeterli.
+KONUM_KOORDINAT_BASAMAK = 3
+# Türkiye'yi pay bırakarak saran kutu; dışındaki noktalar MGM'ye sorulmaz
+TURKIYE_KUTUSU = (35.5, 42.5, 25.5, 45.0)  # enlem min/max, boylam min/max
+# MGM en yakın merkezi döner; bundan uzaktaysa nokta Türkiye dışı/açık deniz sayılır
+KONUM_MAX_MESAFE_KM = 50.0
 
 
 class _AramaMixin:
@@ -68,66 +70,128 @@ class _AramaMixin:
 
         return self._cached_get(cache_key, loader)
 
+    def _ilceleri_bul(
+        self, ad: str, il: str | None = None, yakin: bool = False
+    ) -> list[dict[str, Any]]:
+        """MGM ilçe kataloğunda ada göre arar: tam eşleşme ya da `yakin` ile
+        en benzer ad. Aynı adlı ilçelerin hepsi döner (ör. Ereğli: Konya ve
+        Zonguldak). Katalog alınamazsa boş liste döner."""
+        try:
+            katalog = self._ilce_katalogu()
+        except MGMWeatherError:
+            return []
+        if il:
+            katalog = [k for k in katalog if _tr_normalize(str(k.get("il"))) == _tr_normalize(il)]
+        hedef = _tr_normalize(ad)
+        if yakin:
+            adlar = {_tr_normalize(str(k.get("ilce"))) for k in katalog}
+            benzer = difflib.get_close_matches(hedef, adlar, n=1, cutoff=0.75)
+            if not benzer:
+                return []
+            hedef = benzer[0]
+        return [k for k in katalog if _tr_normalize(str(k.get("ilce"))) == hedef]
+
+    @staticmethod
+    def _ilce_sonucu(sorgu: str, ilceler: list[dict[str, Any]], yontem: str) -> dict[str, Any]:
+        """Tek ilçeyse çözüldü, aynı adlı birden çok ilçeyse belirsiz döner."""
+        if len(ilceler) > 1:
+            return {
+                "durum": "belirsiz",
+                "sorgu": sorgu,
+                "secenekler": [
+                    {
+                        "yer": k.get("ilce"),
+                        "il": k.get("il"),
+                        "ulke": "Türkiye",
+                        "enlem": k.get("enlem") or None,
+                        "boylam": k.get("boylam") or None,
+                    }
+                    for k in ilceler
+                ],
+            }
+        il, ilce = ilceler[0].get("il"), str(ilceler[0].get("ilce"))
+        # "Rize Merkez" gibi merkez ilçeler ilin varsayılan istasyonudur
+        merkez = _tr_normalize(ilce) in {"merkez", f"{_tr_normalize(str(il))} merkez"}
+        return {"durum": "cozuldu", "yontem": yontem, "il": il, "ilce": None if merkez else ilce}
+
+    def _il_ve_ilceye_parcala(self, parcalar: list[str], tam_il: bool) -> dict[str, Any] | None:
+        """Parçalardan biri il, kalanı ilçe adayı. `tam_il` ise il adında yazım
+        hatası kabul edilmez."""
+        for i, parca in enumerate(parcalar):
+            il = self._il_yakin_eslesme(parca)
+            if not il or (tam_il and _tr_normalize(il) != _tr_normalize(parca)):
+                continue
+            aday = " ".join(p for j, p in enumerate(parcalar) if j != i).strip()
+            bulunan = self._ilceleri_bul(aday, il) or self._ilceleri_bul(aday, il, yakin=True)
+            if bulunan:
+                return self._ilce_sonucu(aday, bulunan[:1], "il-ilce-parcalama")
+            try:
+                istasyon = self.ilce_istasyonu(il, aday)
+            except MGMWeatherError:
+                continue
+            return {
+                "durum": "cozuldu",
+                "yontem": "il-ilce-parcalama",
+                "il": il,
+                "ilce": istasyon.get("ilce", aday),
+            }
+        return None
+
     def akilli_yer_bul(self, sorgu: str) -> dict[str, Any]:
         """
         Serbest metin bir sorguyu ("kadıköy", "kadikoy/istanbul",
         "maslak itü" gibi) bir yere çözümlemeye çalışır. Katmanlı çalışır,
         her katman bir öncekinin çözemediği durumda devreye girer:
 
-        1. **Tam eşleşme.** Sorgunun tamamı 81 ilden biriyle (typo
-           toleranslı) eşleşiyorsa, o ilin varsayılan istasyonu kullanılır.
-           Ağ isteği yok.
-        2. **Parçalama.** Sorgu '/', ',' ya da boşlukla ayrılmış
-           parçalara bölünür. Parçalardan biri bilinen bir ile (typo
-           toleranslı) yakınsa, geri kalan parça(lar) ilçe adayı olarak
-           doğrudan MGM'ye sorulur (bkz. ilce_istasyonu, MGM'nin il+ilçe
-           birlikte verildiğinde doğru sonucu döndüğü ayrıca doğrulanmış
-           bir davranıştır). Tek bir MGM isteği.
-        3. **Geocoding.** İlk iki katman sonuç vermezse, sorgu
-           Open-Meteo'nun (key gerektirmeyen) geocoding servisine
-           gönderilir. Dönen en iyi aday tekrar MGM'de (il+ilçe olarak)
-           denenir. MGM'de de bulunamazsa (örn. "Maslak" resmi bir ilçe
-           değil, bir mahalle) doğrudan o koordinatla Open-Meteo'dan hava
-           durumu döndürülür.
+        1. **Tam eşleşme.** Sorgu bir il ya da MGM kataloğundaki bir ilçe
+           adıyla birebir aynıdır. İlçe yazım toleransından önce denenir;
+           yoksa "Ümraniye" Osmaniye'ye, "Kaş" Kars'a benzetilirdi.
+        2. **Parçalama.** Sorgu '/', ',' ya da boşlukla bölünür; bir parça il,
+           kalanı ilçedir.
+        3. **Yazım toleransı.** En benzer il ya da ilçe adı.
+        4. **Geocoding.** Mahalle, semt gibi MGM'de olmayan yerler için
+           Open-Meteo geocoding. Bulunan yer MGM'de yoksa o koordinatla
+           Open-Meteo'dan hava durumu döndürülür.
 
         Dönüş sözlüğü her zaman bir `durum` alanı içerir:
         - `"cozuldu"`: `il`/`ilce` (ya da doğrudan `enlem`/`boylam`) ve
           `yontem` doludur.
-        - `"belirsiz"`: geocoding, farklı illerde birden fazla makul aday
-          döndürdü. `secenekler` doludur, tahmin yürütülmedi.
+        - `"belirsiz"`: aynı adda birden fazla makul yer var. `secenekler`
+          doludur, tahmin yürütülmedi.
         - `"bulunamadi"`: hiçbir katman bir sonuç üretemedi.
         """
         sorgu = (sorgu or "").strip()
         if not sorgu:
             return {"durum": "bulunamadi", "sorgu": sorgu}
 
-        # Katman 1: sorgunun tamamı doğrudan bir il mi?
+        # Katman 1: birebir il ya da ilçe adı
         il = self._il_yakin_eslesme(sorgu)
-        if il:
+        if il and _tr_normalize(il) == _tr_normalize(sorgu):
             return {"durum": "cozuldu", "yontem": "il-eslesme", "il": il, "ilce": None}
+        ilceler = self._ilceleri_bul(sorgu)
+        if ilceler:
+            return self._ilce_sonucu(sorgu, ilceler, "ilce-eslesme")
 
-        # Katman 2: parçalama, bir parça il, kalan(lar) ilçe adayı
+        # Katman 2: il adı doğru yazılmış il+ilçe
         parcalar = self._sorguyu_parcala(sorgu)
-        if len(parcalar) >= 2:
-            for i, parca in enumerate(parcalar):
-                il = self._il_yakin_eslesme(parca)
-                if not il:
-                    continue
-                ilce_adayi = " ".join(p for j, p in enumerate(parcalar) if j != i).strip()
-                if not ilce_adayi:
-                    continue
-                try:
-                    istasyon = self.ilce_istasyonu(il, ilce_adayi)
-                except MGMWeatherError:
-                    continue
-                return {
-                    "durum": "cozuldu",
-                    "yontem": "il-ilce-parcalama",
-                    "il": il,
-                    "ilce": istasyon.get("ilce", ilce_adayi),
-                }
+        if len(parcalar) >= 2 and (sonuc := self._il_ve_ilceye_parcala(parcalar, tam_il=True)):
+            return sonuc
 
-        # Katman 3: geocoding (typo/semantik "maslak itü" gibi girdiler)
+        # Katman 3: yazım toleransı, il ve ilçe adları birlikte yarışır
+        ilceler = self._ilceleri_bul(sorgu, yakin=True)
+        hedef = _tr_normalize(sorgu)
+
+        def benzerlik(ad: str | None) -> float:
+            return difflib.SequenceMatcher(None, _tr_normalize(ad), hedef).ratio() if ad else 0.0
+
+        if il and (not ilceler or benzerlik(il) >= benzerlik(str(ilceler[0].get("ilce")))):
+            return {"durum": "cozuldu", "yontem": "il-eslesme", "il": il, "ilce": None}
+        if ilceler:
+            return self._ilce_sonucu(sorgu, ilceler, "ilce-eslesme")
+        if len(parcalar) >= 2 and (sonuc := self._il_ve_ilceye_parcala(parcalar, tam_il=False)):
+            return sonuc
+
+        # Katman 4: geocoding ("maslak itü" gibi MGM'de olmayan yerler)
         try:
             adaylar = self._open_meteo_geocode(sorgu)
         except MGMWeatherError:
@@ -211,10 +275,14 @@ class _AramaMixin:
         toplayıp döndüren üst düzey yardımcı fonksiyon.
         """
         istasyon = self.ilce_istasyonu(il, ilce)
+        return self._hava_durumu_istasyondan({"il": il, **istasyon})
+
+    def _hava_durumu_istasyondan(self, istasyon: dict[str, Any]) -> dict[str, Any]:
+        """hava_durumu()'nun, MGM istasyon kaydı elde olduğunda çalışan kısmı."""
         istasyon_id = istasyon.get("istasyonId") or istasyon.get("merkezId")
 
         sonuc: dict[str, Any] = {
-            "il": istasyon.get("il", il),
+            "il": istasyon.get("il"),
             "ilce": istasyon.get("ilce"),
             "istasyonId": istasyon_id,
             "enlem": istasyon.get("enlem") or istasyon.get("lat"),
@@ -286,110 +354,52 @@ class _AramaMixin:
 
 
 
-    def _nominatim_ters_geocode(self, enlem: float, boylam: float) -> dict[str, Any] | None:
-        """
-        Koordinatı bir adres bileşenine çözer: OpenStreetMap'in
-        ücretsiz Nominatim servisi. Kullanım politikası
-        saniyede 1 istekle sınırlı ve tanımlayıcı bir User-Agent zorunlu
-        kılıyor. Bu proje ölçeğinde sorun değil, yüksek trafikli bir deploy'da kendi Nominatim
-        instance'ınızı barındırmanız ya da ücretli bir alternatif kullanmanız gerekir.
-
-        Koordinat `NOMINATIM_KOORDINAT_BASAMAK` basamağa yuvarlanır (hem istekte
-        hem cache anahtarında), böylece GPS titremesi aynı kayda düşer. "Adres
-        bulunamadı" sonucu da (deniz vb.) cache'lenir.
-
-        Adres bulunamazsa None döner
-        """
-        # `+ 0.0`: round(-0.0004, 3) == -0.0 olur ve anahtarda 0.0'dan farklı çıkar.
-        enlem = round(enlem, NOMINATIM_KOORDINAT_BASAMAK) + 0.0
-        boylam = round(boylam, NOMINATIM_KOORDINAT_BASAMAK) + 0.0
-        params = {
-            "lat": enlem,
-            "lon": boylam,
-            "format": "jsonv2",
-            "addressdetails": 1,
-            "accept-language": "tr",
-            "zoom": 10,  # il/ilçe seviyesi yeterli
-        }
-        cache_key = self._cache_key("nominatim-reverse", params)
-
-        def loader() -> dict[str, Any] | None:
-            try:
-                resp = self.session.get(
-                    self.NOMINATIM_REVERSE_URL,
-                    params=params,
-                    headers={"User-Agent": self.NOMINATIM_USER_AGENT},
-                    timeout=self.timeout,
-                )
-                resp.raise_for_status()
-                veri = resp.json()
-            except (requests.RequestException, ValueError) as exc:
-                raise MGMWeatherError(
-                    f"Nominatim ters geocoding servisinden veri alınamadı: {exc}"
-                ) from exc
-            # Cache yalnızca JSON object/array kabul eder; None yazılmaya
-            # çalışılınca hata fırlatır ve "adres yok" sonucu hiç cache'lenmezdi
-            # (her istek Nominatim'e tekrar giderdi). Boş dict bunun işaretçisidir.
-            return veri.get("address") or {}
-
-        return self._cached_get(cache_key, loader) or None
-
-    @staticmethod
-    def _nominatim_il_ilce_adaylari(adres: dict[str, Any]) -> tuple[str | None, str | None]:
-        """
-        Nominatim "address" objesinden il ve ilçe adaylarını çıkarır.
-
-        Türkiye OSM verilerinde ilçe etiketleri standart olmadığından
-        (county, city_district, town, suburb veya district olabilmektedir)
-        sistem sırayla tarama yapar ve ilk dolu değeri kullanır.
-        Tek bir alan adına bağımlı kalınarak yaşanabilecek veri kayıpları engellenir.
-        """
-        il_adayi = adres.get("state")
-        ilce_adayi = None
-        for anahtar in ("county", "city_district", "town", "suburb", "district", "city"):
-            deger = adres.get(anahtar)
-            if deger:
-                ilce_adayi = deger
-                break
-        return il_adayi, ilce_adayi
+    def _mgm_konum_istasyonu(self, enlem: float, boylam: float) -> dict[str, Any] | None:
+        """Koordinata en yakın MGM merkezinin istasyon kaydı. Nokta Türkiye
+        dışındaysa ya da en yakın merkez uzaktaysa None döner."""
+        enlem_min, enlem_max, boylam_min, boylam_max = TURKIYE_KUTUSU
+        if not (enlem_min <= enlem <= enlem_max and boylam_min <= boylam <= boylam_max):
+            return None
+        kayit = self._get("merkezler/lokasyon", {"enlem": enlem, "boylam": boylam})
+        if isinstance(kayit, list):
+            kayit = kayit[0] if kayit else None
+        if not kayit or not kayit.get("merkezId"):
+            return None
+        # Bazı ilçelerin koordinatı 0 gelir; o durumda mesafe denetlenemez
+        if kayit.get("enlem") and kayit.get("boylam"):
+            mesafe = self._haversine_km(enlem, boylam, float(kayit["enlem"]), float(kayit["boylam"]))
+            if mesafe > KONUM_MAX_MESAFE_KM:
+                return None
+        return kayit
 
     def hava_durumu_konum(self, enlem: float, boylam: float) -> dict[str, Any]:
         """
-        Koordinatları Nominatim ile ters geocoding yaparak il/ilçe adına çevirir
-        ve MGM'de arar. MGM'de bulunamazsa (veya geocoding başarısız olursa)
-        Open-Meteo üzerinden anlık durumu döner (fallback).
+        Koordinata en yakın MGM merkezinin hava durumu. Nokta MGM kapsamı
+        dışındaysa ya da MGM'ye ulaşılamazsa Open-Meteo'nun o noktadaki anlık
+        durumuna düşer. Dışarıya ~110 m hassasiyete yuvarlanmış koordinat gider.
         """
-        il_adayi: str | None = None
-        ilce_adayi: str | None = None
+        # `+ 0.0`: round(-0.0004, 3) == -0.0 olur ve anahtarda 0.0'dan farklı çıkar.
+        sorgu_enlem = round(enlem, KONUM_KOORDINAT_BASAMAK) + 0.0
+        sorgu_boylam = round(boylam, KONUM_KOORDINAT_BASAMAK) + 0.0
         try:
-            adres = self._nominatim_ters_geocode(enlem, boylam)
-            if adres:
-                il_adayi, ilce_adayi = self._nominatim_il_ilce_adaylari(adres)
-        except MGMWeatherError:
-            pass  # ters geocoding çökerse MGM denemeden Open-Meteo'ya düş
+            istasyon = self._mgm_konum_istasyonu(sorgu_enlem, sorgu_boylam)
+            if istasyon:
+                veri = self._hava_durumu_istasyondan(istasyon)
+                veri["durum"] = "cozuldu"
+                veri["yontem"] = "mgm-konum"
+                return veri
+        except MGMWeatherError as exc:
+            logger.warning("MGM konum sorgusu başarısız, Open-Meteo kullanılıyor: %s", type(exc).__name__)
 
-        if il_adayi:
-            il = self._il_yakin_eslesme(il_adayi)
-            if il:
-                try:
-                    veri = self.hava_durumu(il, ilce_adayi)
-                    veri["durum"] = "cozuldu"
-                    veri["yontem"] = "nominatim-mgm" if ilce_adayi else "nominatim-mgm-il-varsayilan"
-                    return veri
-                except MGMWeatherError:
-                    pass
-
-        guncel = self._open_meteo_guncel_durum(enlem, boylam)
+        guncel = self._open_meteo_guncel_durum(sorgu_enlem, sorgu_boylam)
         guncel["kaynak"] = "open-meteo"
         return {
             "durum": "cozuldu",
-            "yontem": "nominatim-open-meteo" if il_adayi else "open-meteo-dogrudan",
-            "il": il_adayi,
-            "ilce": ilce_adayi,
+            "yontem": "open-meteo-dogrudan",
+            "il": None,
+            "ilce": None,
             "enlem": enlem,
             "boylam": boylam,
             "guncel": guncel,
             "tahmin": [],
         }
-
-

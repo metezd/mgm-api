@@ -42,6 +42,9 @@ class WeatherProvider(abc.ABC):
     def il_istasyonlari(self, il: str) -> list[dict[str, Any]]: ...
 
     @abc.abstractmethod
+    def ilceler(self, il: str) -> list[dict[str, Any]]: ...
+
+    @abc.abstractmethod
     def ilce_istasyonu(self, il: str, ilce: str | None = None) -> dict[str, Any]: ...
 
     @abc.abstractmethod
@@ -137,6 +140,9 @@ class MGMAdapter(WeatherProvider):
 
     def il_istasyonlari(self, il):
         return self._mgm.il_istasyonlari(il)
+
+    def ilceler(self, il):
+        return self._mgm.ilceler(il)
 
     def ilce_istasyonu(self, il, ilce=None):
         return self._mgm.ilce_istasyonu(il, ilce)

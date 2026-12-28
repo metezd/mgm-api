@@ -122,6 +122,13 @@ class FakeMGM:
     def circuit_breaker_saglik_ozeti(self):
         return dict(self.circuit_breaker_durum)
 
+    def ilceler(self, il: str):
+        if il == "olmayan-il":
+            raise MGMYerBulunamadiError("'olmayan-il' adında bir il bulunamadı.")
+        if il == "coken-il":
+            raise MGMWeatherError("MGM'ye ulaşılamadı (simülasyon).")
+        return [{"merkezId": 93409, "ilce": "Kadıköy", "enlem": 40.99, "boylam": 29.02}]
+
     def ilce_istasyonu(self, il: str, ilce: str | None = None):
         if il == "istasyonsuz-il":
             return {"il": il, "ilce": ilce or "Bakırköy"}  # istasyonId/merkezId yok
@@ -255,7 +262,7 @@ class FakeMGM:
             raise MGMWeatherError("Open-Meteo'ya da ulaşılamadı (simülasyon).")
         return {
             "durum": "cozuldu",
-            "yontem": "nominatim-mgm",
+            "yontem": "mgm-konum",
             "il": "İstanbul",
             "ilce": "Kadıköy",
             "enlem": enlem,
@@ -376,6 +383,14 @@ class TestAppIntegration(unittest.TestCase):
         self.assertEqual(data["veri"]["durum"], "belirsiz")
         self.assertEqual(len(data["veri"]["secenekler"]), 2)
 
+    def test_ilceler(self):
+        yanit = self.client.get("/ilceler/İstanbul")
+        self.assertEqual(yanit.status_code, 200)
+        self.assertEqual(yanit.get_json()["veri"][0]["ilce"], "Kadıköy")
+        self.assertEqual(self.client.get("/ilceler/olmayan-il").status_code, 404)
+        self.assertEqual(self.client.get("/ilceler/coken-il").status_code, 502)
+        self.assertEqual(self.client.get("/ilceler/<script>").status_code, 400)
+
     def test_uyarilar_bilinmeyen_il_404_doner(self):
         self.assertEqual(self.client.get("/uyarilar?il=olmayan-il").status_code, 404)
 
@@ -403,7 +418,7 @@ class TestAppIntegration(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertTrue(data["basarili"])
-        self.assertEqual(data["veri"]["yontem"], "nominatim-mgm")
+        self.assertEqual(data["veri"]["yontem"], "mgm-konum")
 
     def test_konum_parametre_eksikse_400_doner(self):
         self.assertEqual(self.client.get("/konum").status_code, 400)

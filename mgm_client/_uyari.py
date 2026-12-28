@@ -37,6 +37,24 @@ class _UyariMixin:
     def _ilce_katalogu_ttl(self) -> float:
         return self.cache_ttl_seconds if self.cache_ttl_seconds <= 0 else self.ilce_katalogu_ttl_saniye
 
+    def ilceler(self, il: str) -> list[dict[str, Any]]:
+        """Bir ilin MGM'deki tüm ilçeleri, ada göre sıralı. MGM'nin koordinat
+        vermediği ilçelerde `enlem`/`boylam` None olur."""
+        plaka = self._il_kaydi(il)["plakaKodu"]
+        return sorted(
+            (
+                {
+                    "merkezId": k.get("merkezId"),
+                    "ilce": k.get("ilce"),
+                    "enlem": k.get("enlem") or None,
+                    "boylam": k.get("boylam") or None,
+                }
+                for k in self._ilce_katalogu()
+                if k.get("ilPlaka") == plaka
+            ),
+            key=lambda k: _tr_normalize(str(k["ilce"])),
+        )
+
     def _il_kaydi(self, il: str) -> dict[str, Any]:
         """İl adını (typo toleranslı) plaka kodu ve resmi adına çözer."""
         ad = self._il_yakin_eslesme(il)

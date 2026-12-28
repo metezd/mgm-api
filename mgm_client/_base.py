@@ -111,7 +111,6 @@ class _MGMWeatherTemel:
     _kaynak_sagligi: _KaynakSagligi = field(default=None, init=False)  # type: ignore[assignment]
 
     BASE_URL = "https://servis.mgm.gov.tr/web"
-    SUNRISE_URL = "https://api.sunrise-sunset.org/json"
     OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
     OPEN_METEO_GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
     OPEN_METEO_AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
@@ -124,8 +123,6 @@ class _MGMWeatherTemel:
         ),
         "Accept": "text/html,application/xhtml+xml",
     }
-    NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
-    NOMINATIM_USER_AGENT = "mgm-hava-durumu-api/1.0 (https://github.com/metezd/hava-durumu)"
     IBB_HAVA_KALITESI_ISTASYONLAR_URL = (
         "https://api.ibb.gov.tr/havakalitesi/OpenDataPortalHandler/GetAQIStations"
     )
@@ -484,6 +481,9 @@ class _MGMWeatherTemel:
         # anahtar_ek yalnızca cache anahtarına girer, MGM'ye gönderilmez
         cache_key = self._cache_key(path, {**(params or {}), **(anahtar_ek or {})})
         url = f"{self.BASE_URL}/{path}"
+        # Kullanıcının konumu loglara yazılmaz (hata metni URL'yi içerebilir)
+        konum_sorgusu = path == "merkezler/lokasyon"
+        log_params = "***" if konum_sorgusu else params
 
         def loader() -> Any:
             # Circuit breaker açıkken MGM'ye hiç istek atılmaz, hemen hata
@@ -495,7 +495,7 @@ class _MGMWeatherTemel:
                 logger.warning(
                     "Circuit breaker açık, MGM isteği atlanıyor: %s, params=%s",
                     url,
-                    params,
+                    log_params,
                 )
                 raise MGMCircuitOpenError(
                     "MGM servisi art arda hata verdiği için circuit breaker "
@@ -508,18 +508,24 @@ class _MGMWeatherTemel:
                 if extra_headers:
                     headers.update(extra_headers)
 
-            logger.info("İstek atılıyor: %s, params=%s", url, params)
+            logger.info("İstek atılıyor: %s, params=%s", url, log_params)
             try:
                 resp = self.session.get(
                     url, headers=headers, params=params, timeout=self.timeout
                 )
             except requests.RequestException as exc:
                 self._circuit_breaker.basarisiz()
-                logger.error("MGM bağlantı hatası: %s", exc)
+                logger.error("MGM bağlantı hatası: %s", type(exc).__name__ if konum_sorgusu else exc)
                 raise MGMWeatherError(f"MGM servisine bağlanılamadı: {exc}") from exc
 
             if resp.status_code != 200:
-                self._circuit_breaker.basarisiz()
+                # 4xx, MGM'nin ayakta olduğunu ama bu isteği (ör. kapsam dışı
+                # bir koordinat) kabul etmediğini gösterir; devreyi açmaz.
+                # 403/429 ise engellendiğimiz anlamına gelir.
+                if resp.status_code >= 500 or resp.status_code in {403, 429}:
+                    self._circuit_breaker.basarisiz()
+                else:
+                    self._circuit_breaker.basarili()
                 logger.warning("MGM servisinden hata kodu: %d (%s)", resp.status_code, url)
                 hata = MGMWeatherError(
                     f"MGM servisi beklenmeyen durum kodu döndürdü: {resp.status_code} "
@@ -575,12 +581,8 @@ class _MGMWeatherTemel:
             return "open-meteo"
         if path.startswith("ibb-"):
             return "ibb"
-        if path.startswith("nominatim-"):
-            return "nominatim"
         if path.startswith("piri-reis"):
             return "piri-reis"
-        if path.startswith("gun-dogumu"):
-            return "sunrise-sunset"
         return "mgm"
 
     def _cache_key(self, path: str, params: dict[str, Any] | None = None) -> str:

@@ -64,13 +64,13 @@ class TestKaynakSagligiBirim(unittest.TestCase):
 
     def test_basari_ardisik_hatayi_sifirlar_ama_toplamlar_korunur(self):
         izleyici = _KaynakSagligi(hata_esigi=2)
-        izleyici.hata("nominatim", 0.01, "Timeout")
-        izleyici.hata("nominatim", 0.01, "Timeout")
-        self.assertEqual(izleyici.ozet()["nominatim"]["durum"], "hata")
+        izleyici.hata("ibb", 0.01, "Timeout")
+        izleyici.hata("ibb", 0.01, "Timeout")
+        self.assertEqual(izleyici.ozet()["ibb"]["durum"], "hata")
 
-        izleyici.basari("nominatim", 0.01)
+        izleyici.basari("ibb", 0.01)
 
-        d = izleyici.ozet()["nominatim"]
+        d = izleyici.ozet()["ibb"]
         self.assertEqual(d["durum"], "ok")
         self.assertEqual(d["ardisik_hata"], 0)
         self.assertEqual((d["basarili_toplam"], d["hata_toplam"]), (1, 2))
@@ -292,9 +292,9 @@ class TestKaynakSagligiIstemci(unittest.TestCase):
         self.assertEqual(ozet["mgm"]["durum"], "ok")
 
     def test_konum_akisinda_her_kaynak_kendi_etiketine_yazilir(self):
-        # Nominatim çöker -> MGM'ye hiç gidilmez -> Open-Meteo'ya düşülür
+        # MGM konum servisi çöker -> Open-Meteo'ya düşülür
         session = _Session(
-            {"nominatim.openstreetmap.org": _kesinti(), "api.open-meteo.com": _OPEN_METEO}
+            {"merkezler/lokasyon": _kesinti(), "api.open-meteo.com": _OPEN_METEO}
         )
         istemci = _istemci(session)
 
@@ -302,14 +302,13 @@ class TestKaynakSagligiIstemci(unittest.TestCase):
 
         self.assertEqual(sonuc["yontem"], "open-meteo-dogrudan")
         ozet = istemci.kaynak_saglik_ozeti()
-        self.assertEqual(ozet["nominatim"]["hata_toplam"], 1)
+        self.assertEqual(ozet["mgm"]["hata_toplam"], 1)
         self.assertEqual(ozet["open-meteo"]["durum"], "ok")
-        self.assertEqual(ozet["mgm"]["durum"], "bilinmiyor")
 
     def test_hata_mesajindaki_koordinat_ozete_sizmaz(self):
         session = _Session(
             {
-                "nominatim.openstreetmap.org": _kesinti("GET /reverse?lat=40.123456&lon=29.654321"),
+                "merkezler/lokasyon": _kesinti("GET /lokasyon?enlem=40.123456&boylam=29.654321"),
                 "api.open-meteo.com": _OPEN_METEO,
             }
         )
@@ -320,7 +319,7 @@ class TestKaynakSagligiIstemci(unittest.TestCase):
         govde = json.dumps(istemci.kaynak_saglik_ozeti())
         self.assertNotIn("40.123456", govde)
         self.assertNotIn("29.654321", govde)
-        self.assertNotIn("reverse", govde)
+        self.assertNotIn("lokasyon", govde)
 
     def test_piri_reis_ayri_kaynak_olarak_izlenir_mgme_karismaz(self):
         istemci = _istemci(_Session({"pirireis.mgm.gov.tr": _kesinti()}))

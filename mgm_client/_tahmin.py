@@ -124,4 +124,3 @@ class _TahminMixin:
             )
         return sonuc
 
-    # Gün doğumu ve batımı (sunrise-sunset.org üzerinden)

@@ -95,3 +95,4 @@ curl "[http://127.0.0.1:5000/hava-durumu/Istanbul?ilce=Bakirkoy](http://127.0.0.
 - [docs/resilience.md](docs/resilience.md)
 - [docs/monitoring.md](docs/monitoring.md)
 - [docs/endpoint.md](docs/endpoint.md)
+- [docs/kaynaklar.md](docs/kaynaklar.md)

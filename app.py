@@ -13,6 +13,9 @@ Uç noktalar:
     GET /istasyonlar/<il>
         -> İldeki tüm istasyonları listeler
 
+    GET /ilceler/<il>
+        -> İlin MGM'deki tüm ilçeleri
+
     GET /guncel/<il>?ilce=<ilce>
         -> Anlık hava durumu
 
@@ -29,7 +32,7 @@ Uç noktalar:
 
     GET /gun-ay-bilgisi/<il>?ilce=<ilce>
         -> Verilen il/ilçe (koordinat) için gün doğumu, gün batımı
-           (sunrise-sunset.org) ve ay evresi. /hava-durumu yanıtına da
+           (yerelde hesaplanır) ve ay evresi. /hava-durumu yanıtına da
            "ayEvresi" alanı olarak otomatik eklenir.
 
     GET /sondurum/en-dusuk-sicakliklar?tarih=YYYY-MM-DD
@@ -1273,6 +1276,19 @@ def iller():
     return jsonify({"basarili": True, "veri": turkiye_illeri()})
 
 
+@app.get("/ilceler/<il>")
+def ilceler(il: str):
+    il, _, hata = _konum_dogrula(il)
+    if hata:
+        return hata
+    try:
+        return jsonify({"basarili": True, "veri": mgm.ilceler(il)})
+    except MGMYerBulunamadiError as exc:
+        return _hata_yanit(exc, 404)
+    except MGMWeatherError as exc:
+        return _hata_yanit(exc, 502)
+
+
 @app.get("/ara")
 def ara():
     sorgu_ham = request.args.get("q", "").strip()
@@ -1596,7 +1612,7 @@ def health():
 
 @app.get("/health/kaynaklar")
 def health_kaynaklar():
-    """Dış kaynakların (MGM, Open-Meteo, Nominatim, ...) pasif sağlık özeti.
+    """Dış kaynakların (MGM, Open-Meteo, İBB, ...) pasif sağlık özeti.
 
     Bilgilendirme amaçlıdır: her zaman 200 döner ve yük dengeleyici/orkestratör
     probu olarak kullanılmamalı. Probe için `/health` kullanılır

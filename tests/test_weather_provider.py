@@ -8,6 +8,7 @@ from weather_provider import MGMAdapter, WeatherProvider
 # doğrulamak için kullanılır.
 _METOD_ARGUMANLARI = {
     "il_istasyonlari": (("İstanbul",), {}),
+    "ilceler": (("İstanbul",), {}),
     "ilce_istasyonu": (("İstanbul", "Kadıköy"), {}),
     "guncel_durum_yedekli": ((12345, 41.0, 29.0), {}),
     "gunluk_tahmin": ((12345,), {}),

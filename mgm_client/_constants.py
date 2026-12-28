@@ -48,7 +48,7 @@ CACHE_SONUC_SAYAC = Counter(
     ["sonuc"],
 )
 # Kaynak sağlığı: her dış servis ayrı izlenir
-KAYNAKLAR = ("mgm", "open-meteo", "nominatim", "ibb", "sunrise-sunset", "piri-reis")
+KAYNAKLAR = ("mgm", "open-meteo", "ibb", "piri-reis")
 KAYNAK_SAGLIK_HATA_ESIGI = 3  # bu kadar ardışık hatadan sonra kaynak "hata" sayılır
 
 KAYNAK_ISTEK_SAYAC = Counter(
@@ -148,7 +148,7 @@ WMO_CONDITION_CODES: dict[int, str] = {
 }
 
 
-_TR_MAP = str.maketrans("ıİüÜğĞşŞöÖçÇ", "iIuUgGsSoOcC")
+_TR_MAP = str.maketrans("ıİüÜğĞşŞöÖçÇâÂîÎûÛ", "iIuUgGsSoOcCaAiIuU")
 
 
 def _tr_normalize(text: str) -> str:

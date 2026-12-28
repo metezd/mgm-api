@@ -6,6 +6,18 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
 
 ## [Yayınlanmadı]
 
+- **Yabancı servis bağımlılığı azaltıldı** (kaynak tablosu: `docs/kaynaklar.md`):
+  1. `/konum`: Nominatim yerine MGM'nin koordinat servisi. **Uyumsuz değişiklik:**
+     `yontem` artık `mgm-konum` ya da `open-meteo-dogrudan` olur.
+  2. Gün doğumu/batımı yerelde hesaplanır; sunrise-sunset.org kaldırıldı.
+  3. `/ara`: ilçe adları MGM kataloğunda aranır. 58 ilçe adı benzer bir ile
+     gidiyordu (Ümraniye → Osmaniye, Kaş → Kars, İzmit → İzmir). Aynı adlı
+     ilçelerde `belirsiz` döner.
+  4. Yeni uç nokta: `GET /ilceler/<il>`.
+  5. Koordinatlar loglara yazılmaz; Open-Meteo'ya da yuvarlanarak gider.
+  6. MGM'nin 4xx yanıtları (403 ve 429 hariç) devre kesiciyi açmaz.
+  7. "Hakkâri" gibi şapkalı harfli adlar MGM'ye sadeleştirilmiş gider.
+
 - **MeteoUyarı:** `/uyarilar` artık MGM'nin gerçek uyarı servisini
   (`meteoalarm`) kullanır ve seviye, hadise, açıklama, süre ve ilçeleri düzenli
   alanlarla döner. `?ilce=` eklendi. **Uyumsuz değişiklik:** eski `ham` ve `not`

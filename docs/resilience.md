@@ -47,9 +47,9 @@ MGM servisinin art arda hata döndürdüğü durumlarda sistemi korumak için De
 ## Kaynak Sağlığı (`GET /health/kaynaklar`)
 
 Devre kesici yalnızca MGM'yi korur ve istek akışını keser. Açık bir devre "MGM
-sorunlu" der ama Open-Meteo, Nominatim gibi diğer kaynakların durumu hakkında
+sorunlu" der ama Open-Meteo, İBB gibi diğer kaynakların durumu hakkında
 bir şey söylemez. `GET /health/kaynaklar` her dış kaynağı **ayrı ayrı** gösterir:
-`mgm`, `open-meteo`, `nominatim`, `ibb`, `sunrise-sunset`, `piri-reis`.
+`mgm`, `open-meteo`, `ibb`, `piri-reis`.
 
 * **Pasif izleme:** Aktif yoklama (probe) yapılmaz; yalnızca gerçek trafikte
   önbelleğe takılmayıp ağa giden isteklerin sonucu kaydedilir. SWR arka plan
@@ -62,7 +62,7 @@ bir şey söylemez. `GET /health/kaynaklar` her dış kaynağı **ayrı ayrı** 
   `son_hata_turu`, `ardisik_hata`, `basarili_toplam`, `hata_toplam`, `son_gecikme_ms`,
   `ortalama_gecikme_ms` (üstel hareketli ortalama, α = 0.2).
 * **Hata mesajı döndürülmez.** Yalnızca tür (`ConnectTimeout`, `http_503` gibi)
-  saklanır: mesajlar URL ve sorgu parametreleri (ör. Nominatim'de kullanıcının
+  saklanır: mesajlar URL ve sorgu parametreleri (ör. kullanıcının
   koordinatları) içerebilir ve uç nokta kimlik doğrulamasızdır.
 * **Probe olarak kullanmayın.** Kaynaklar bozuk olsa bile HTTP 200 döner
   (`durum: degraded`, `hatali_kaynaklar` listesi). Üçüncü taraf kesintisinin
@@ -111,38 +111,31 @@ MGM altyapısı gereği, il ve ilçe sorgularında belirli kısıtlamalar bulunm
 
 * **Sadece İl ile Sorgulama:** `GET /istasyonlar/<il>` gibi sadece il parametresi içeren istekler, o ilin tüm ilçelerini **listelemez**. Bunun yerine MGM'nin o il için belirlediği **varsayılan istasyonun** (örneğin İstanbul için sadece Bakırköy) verilerini döner.
 * **İlçe Sorgulama:** Belirli bir ilçenin verisine ulaşmak için ilçe adının açıkça (parametre olarak) belirtilmesi zorunludur. 
-* **İlçe Listeleme:** Sistemin "bir ildeki tüm ilçeleri listele" gibi bir uç noktası bulunmamaktadır, çünkü MGM tarafında toplu ilçe listesi sunan bir servis yoktur.
+* **İlçe Listeleme:** `GET /ilceler/<il>`, MGM MeteoUyarı kataloğundan (973 ilçe) ilin tüm ilçelerini döner.
 
 ---
 
 ## Akıllı Arama (`/ara`)
 
-`/ara?q=...` esnek metin girdilerini kabul eden üç aşamalı bir arama motoru kullanır
+`/ara?q=...` esnek metin girdilerini dört aşamada çözer:
 
-**Desteklenen Sorgu Tipleri:**
-1. **İl Adı:** Sadece il adı girildiğinde (ör. `q=ankara`) toleranslı arama yapılarak sonuç anında döndürülür.
-2. **İl/İlçe Formatı:** Sorgu içinde `/`, `,` veya boşluk kullanılarak lokasyon belirtilebilir (ör. `kadikoy/istanbul`). Sistem bu parçaları analiz edip doğru il ve ilçeyi eşleştirir.
-3. **Serbest Metin (Geocoding):** Doğrudan bir bölge veya semt adı girildiğinde (ör. `maslak` veya `maslak itü`), sistem Open-Meteo API'sini kullanarak lokasyonu tespit eder.
+1. **Birebir ad:** `ankara`, `ümraniye`. İl ve ilçe adları MGM listelerinde aranır.
+2. **İl + ilçe:** `kadikoy/istanbul`, `konya eregli`. Ayraç `/`, `,` ya da boşluk olabilir.
+3. **Yazım toleransı:** `istambul`, `umranye`. En benzer il ya da ilçe seçilir.
+4. **Mahalle/semt:** `maslak`. MGM'de olmayan yerler Open-Meteo geocoding ile bulunur; yabancı servise yalnızca bu aşamada gidilir.
 
 **Dönüş Davranışları:**
 * Bulunan lokasyonun MGM'de karşılığı varsa standart hava durumu verisi döner.
 * MGM'de karşılığı yoksa, o bölgenin anlık durumu Open-Meteo üzerinden sağlanır (`tahmin` listesi boş döner).
-* Eğer aranan kelime çok genel bir ifadeyse ve farklı illerde birden fazla karşılığı varsa, sistem hatalı tahmin yapmak yerine seçenekleri listeleyerek `durum: "belirsiz"` yanıtı döner.
+* Aynı ad birden çok ilde varsa (ör. Ereğli: Konya ve Zonguldak), sistem hatalı tahmin yapmak yerine seçenekleri listeleyerek `durum: "belirsiz"` yanıtı döner.
 
 ## Konum Bazlı Arama (`/konum`)
 
-Verilen enlem ve boylam koordinatları üzerinden hava durumu bilgisini getirir. MGM doğrudan koordinat tabanlı arama desteklemediği için sistem arka planda ters coğrafi kodlama (reverse geocoding) kullanır.
+Koordinata en yakın MGM merkezini MGM'nin kendi servisi (`merkezler/lokasyon`) bulur; veri o merkezden gelir.
 
-### Çalışma Mantığı
-
-1. Girilen koordinatlar [Nominatim](https://nominatim.org) kullanılarak il ve ilçe bilgisine dönüştürülür.
-2. Tespit edilen il/ilçe verisiyle MGM üzerinden hava durumu sorgulanır ve detaylı veri döner
-3. **Yedek Sistem:** Eğer verilen koordinatlar Türkiye sınırları dışında veya deniz üzerindeyse veya MGM'de karşılığı bulunmayan bir lokasyonsa, anlık hava durumu verisi otomatik olarak **Open-Meteo** servisinden sağlanır
-
-> **Rate Limiting hakkında:**
-> Bu uç nokta, arka planda ücretsiz Nominatim sunucularını kullandığı için saniyede 1 istek limitiyle çalışır. Projenin yerleşik Cache ve SWR yapısı tekrarlayan istekleri önleyerek bu limiti korur. Yüksek trafikli bir ortama dağıtım yapacaksanız kendi Nominatim sunucunuzu kurmanız veya alternatif bir servis kullanmanız önerilir
->
-> **Nominatim cache'i:** Koordinatlar cache anahtarına girmeden önce 3 ondalık basamağa (≈110 m) yuvarlanır ve Nominatim'e de yuvarlanmış değer sorulur. Telefon GPS'i aynı yerde dururken bile son basamaklarda oynadığı için ham koordinatla cache isabeti neredeyse hiç olmazdı. "Adres bulunamadı" sonucu (deniz vb.) de cache'lenir, böylece aynı noktayı tekrar tekrar Nominatim'e sormaz. Nominatim'e giden konum bilgisi de bu yüzden ~110 m hassasiyete iner. Bağlantı hatası cache'lenmez, sonraki istek yeniden dener.
+* **Open-Meteo'ya düşme:** Nokta Türkiye dışındaysa, en yakın merkez 50 km'den uzaksa (açık deniz) ya da MGM'ye ulaşılamıyorsa yalnızca anlık durum döner.
+* **Yuvarlama:** Koordinat 3 ondalık basamağa (≈110 m) yuvarlanarak sorulur ve cache'lenir. GPS titremesi cache'i ıskalatmaz, dışarı kesin konum gitmez. Koordinat loglara yazılmaz.
+* **Devre kesici:** MGM'nin reddettiği bir koordinat (4xx) devreyi açmaz.
 
 ## Meteorolojik Uyarılar (`/uyarilar`)
 

@@ -6,6 +6,7 @@ Tüm endpoint'lerin detaylı şeması, parametreleri ve test arayüzü **`/docs`
 | :--- | :--- | :--- |
 | `GET` | `/hava-durumu/<il>` | İlin (ve `?ilce=`) anlık durumu ve 5 günlük tahmini. |
 | `GET` | `/ara?q=...` | Hatalı/karmaşık girdi toleranslı akıllı arama. `"kadikoy/istanbul"` gibi metinleri çözer. |
+| `GET` | `/ilceler/<il>` | İlin MGM'deki tüm ilçeleri. |
 | `GET` | `/uyarilar?il=...&ilce=...` | MGM MeteoUyarı: bugün ve yarının ilçe bazlı sarı/turuncu/kırmızı uyarıları. |
 | `GET` | `/konum?lat=...&lon=...` | Enlem ve boylam (GPS) koordinatlarına göre anlık veri. |
 | `GET` | `/hava-kalitesi/<il>` | Anlık hava kalitesi (PM10, PM2.5, NO2) ve UV indeksi. |
