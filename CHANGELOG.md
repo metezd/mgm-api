@@ -76,6 +76,10 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
   secret'ın hiç görünmediğini `assertLogs` ile doğruluyor). 392/392
   test geçiyor.
 
+- **Render Blueprint — Redis yalnızca iç ağdan erişilebilir:** `render.yaml`'da
+  `ipAllowList` boşaltıldı. Web servisi özel ağ üzerinden bağlandığından
+  etkilenmez.
+
 - Ölü kod temizliği: kök dizindeki eski düz dosya `mgm_client.py`
   silindi. `mgm_client/` paketine bölünme çoktan tamamlanmıştı
   (bkz. `2ce3d20` "tek dosyadan cok dosyali pakete bolundu"), Python

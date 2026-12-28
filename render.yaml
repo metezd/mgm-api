@@ -19,6 +19,6 @@ services:
     plan: free
     region: frankfurt
     maxmemoryPolicy: allkeys-lru
-    ipAllowList:
-      - source: 0.0.0.0/0
-        description: "Blueprint dahilindeki web servisinin erişimi"
+    # Boş liste: internetten erişim kapalı. Web servisi Render'ın özel ağından
+    # bağlandığı için bundan etkilenmez.
+    ipAllowList: []
