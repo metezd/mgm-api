@@ -20,6 +20,12 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
      açıkken hata fırlatıyordu. Artık her iki durumda `None` döner ve sonuç cache'lenir.
   3. `-0.0` ile `0.0` aynı anahtara düşer. Bağlantı hataları cache'lenmez.
 
+- **Alert eşikleri türe göre doğrulanıyor:** `esik`, sayısal türlerde sonlu
+  bir sayı (`temp_threshold`'da zorunlu), `frost_risk`'te bilinen bir don
+  seviyesi olmalı; aksi halde kayıt 400 ile reddedilir. `/api/v1/alerts/check`
+  her kaydı ayrı işler: bir kaydın hatası diğerlerini durdurmaz, sayısı yanıtta
+  `degerlendirilemeyen` alanında döner.
+
 - **Kaynak sağlığı — dış servislerin ayrı ayrı izlenmesi:**
   1. `GET /health/kaynaklar`: MGM, Open-Meteo, Nominatim, İBB, sunrise-sunset ve
      Piri Reis için pasif sağlık özeti (`durum`: bilinmiyor | ok | kararsiz | hata,
