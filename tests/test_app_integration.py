@@ -36,13 +36,24 @@ class _SahteRedisClient:
     def hkeys(self, key):
         return list(self.store.get(key, {}).keys())
 
-    def hdel(self, key, field):
+    def hdel(self, key, *fields):
         kayit = self.store.get(key, {})
-        field_b = field.encode() if isinstance(field, str) else field
-        if field_b in kayit:
-            del kayit[field_b]
-            return 1
-        return 0
+        silinen = 0
+        for field in fields:
+            field_b = field.encode() if isinstance(field, str) else field
+            if field_b in kayit:
+                del kayit[field_b]
+                silinen += 1
+        return silinen
+
+    def exists(self, key):
+        return key in self.store
+
+    def eval(self, *_args):
+        return 1  # rate limit sayacı: her zaman ilk istek
+
+    def delete(self, *keys):
+        return sum(self.store.pop(key, None) is not None for key in keys)
 
     def hgetall(self, key):
         return self.store.get(key, {})
@@ -744,6 +755,50 @@ class TestListeYetkilendirme(unittest.TestCase):
         birinci = self.client.post("/favoriler", json={}).get_json()["veri"]["listeId"]
         ikinci = self.client.post("/favoriler", json={}).get_json()["veri"]["listeId"]
         self.assertNotEqual(birinci, ikinci)
+
+    def test_yetkisi_dusen_liste_yeniden_alininca_eski_veri_silinir(self):
+        redis_client = _SahteRedisClient()
+        sahte_mgm = FakeMGM()
+        sahte_mgm._redis_available = True
+        sahte_mgm.redis_client = redis_client
+        sahte_mgm.redis_prefix = "p:"
+        sahte_mgm._redis_error_cls = _PatlayanRedisClient.RedisHatasi
+        govde = {"tur": "weather.rain_started", "il": "Ankara", "webhookUrl": "https://example.test/h"}
+
+        def oku(veri, yol):
+            yanit = self.client.get(
+                f"/{yol}", headers={"Authorization": f"Bearer {veri['read_token']}"}
+            )
+            self.assertEqual(yanit.status_code, 200)
+            return yanit.get_json()["veri"]
+
+        with patch.object(app_module, "mgm", sahte_mgm):
+            for liste_id in ("eski-liste", "baska-liste"):
+                veri = self.client.post("/favoriler", json={"listeId": liste_id}).get_json()["veri"]
+                yetki = {"Authorization": f"Bearer {veri['manage_token']}"}
+                self.assertEqual(
+                    self.client.post(f"/alerts/{liste_id}", json=govde, headers=yetki).status_code, 200
+                )
+                self.assertEqual(
+                    self.client.post(
+                        f"/favoriler/{liste_id}", json={"sorgu": "ankara"}, headers=yetki
+                    ).status_code,
+                    200,
+                )
+            diger = veri
+
+            # Yetki kaydının süresi doldu / Redis tarafından tahliye edildi
+            redis_client.delete("p:liste-yetki:eski-liste")
+            yanit = self.client.post("/favoriler", json={"listeId": "eski-liste"})
+            self.assertEqual(yanit.status_code, 201)
+            yeni = yanit.get_json()["veri"]
+
+            self.assertEqual(oku(yeni, "alerts/eski-liste"), [])
+            self.assertEqual(oku(yeni, "favoriler/eski-liste/liste"), [])
+            # Diğer listeler etkilenmez
+            self.assertEqual(len(oku(diger, "alerts/baska-liste")), 1)
+            self.assertEqual(len(oku(diger, "favoriler/baska-liste/liste")), 1)
+            self.assertEqual([a["listeId"] for a in app_module._alert_tumunu_al()], ["baska-liste"])
 
     def test_client_kendi_listeidsini_hala_secebilir(self):
         # Geriye dönük uyumluluk: özel/akılda kalır bir liste_id isteyen

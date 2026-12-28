@@ -259,6 +259,46 @@ class TestListeYetkiServiceAuthorize(unittest.TestCase):
 
         self.assertIsNone(sonuc)
 
+    def _redisli_servis(self):
+        redis_client = _SahteRedisClient()
+        servis = ListeYetkiService(
+            redis_state=lambda: (True, redis_client, "mgm-cache:", _RedisBaglantiHatasi),
+            liste_id_validator=_her_zaman_gecerli,
+            favori_ttl=100,
+            alert_ttl=200,
+        )
+        return servis, redis_client, servis.create("test-liste")
+
+    def test_basarili_yetkilendirme_token_suresini_uzatir(self):
+        servis, redis_client, veri = self._redisli_servis()
+        anahtar = ListeYetkiService.redis_key("test-liste", "mgm-cache:")
+        for tur in ("manage", "read"):
+            redis_client.expire_calls.clear()
+            with _test_app.test_request_context(
+                "/", headers={"Authorization": f"Bearer {veri[f'{tur}_token']}"}
+            ):
+                self.assertIsNone(servis.authorize("test-liste", tur))
+            self.assertEqual(redis_client.expire_calls, [(anahtar, 200)])
+
+    def test_yanlis_token_sureyi_uzatmaz(self):
+        servis, redis_client, _ = self._redisli_servis()
+        redis_client.expire_calls.clear()
+        with _test_app.test_request_context("/", headers={"Authorization": "Bearer yanlis"}):
+            self.assertEqual(servis.authorize("test-liste", "manage")[1], 401)
+        self.assertEqual(redis_client.expire_calls, [])
+
+    def test_sure_uzatma_hatasi_istegi_dusurmez(self):
+        servis, redis_client, veri = self._redisli_servis()
+
+        def _patla(*_args):
+            raise _RedisBaglantiHatasi("redis çöktü")
+
+        redis_client.expire = _patla
+        with _test_app.test_request_context(
+            "/", headers={"Authorization": f"Bearer {veri['read_token']}"}
+        ):
+            self.assertIsNone(servis.authorize("test-liste", "read"))
+
     def test_redis_hata_verirse_bellek_fallbackinden_yetkilendirilir(self):
         # create() bellekte saklandı (Redis yok), authorize() de aynı
         # şekilde Redis hatasında belleğe düşmeli.
