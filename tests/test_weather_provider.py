@@ -24,7 +24,7 @@ _METOD_ARGUMANLARI = {
     "ay_evresi": ((), {}),
     "don_kiragi_riski": ((12345,), {"il": "İstanbul", "ilce": None}),
     "akilli_ozet": (("İstanbul", None), {}),
-    "uyarilar": ((None,), {}),
+    "uyarilar": ((None, None), {}),
     "en_dusuk_sicakliklar": ((None,), {}),
     "en_yuksek_sicakliklar": ((None,), {}),
     "toplam_yagislar": ((None,), {}),

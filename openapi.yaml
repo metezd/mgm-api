@@ -130,33 +130,24 @@ paths:
   /uyarilar:
     get:
       tags: [uyarilar]
-      summary: Meteorolojik uyarılar (deneysel, MGM şeması doğrulanmadı)
+      summary: Meteorolojik uyarılar (MGM MeteoUyarı, bugün ve yarın)
       description: >
-        MGM'nin meteorolojik uyarı (MeteoUYARI) verisini döndürür.
-        **Önemli sınır:** bu uç nokta diğerlerinden farklıdır. MGM'nin ham
-        JSON şemasını, bu API'nin geliştirildiği sırada aktif bir uyarı
-        bulunmadığı için doğrulayamadık. Bu yüzden veri dönüştürülmeden,
-        MGM'den geldiği gibi `ham` alanı altında döner. Alan adları
-        tahmin edilip Türkçeleştirilmez. MGM'nin resmi MeteoUYARI sistemi
-        şiddet için Yeşil/Sarı/Turuncu/Kırmızı, hadise tipi için çeşitli
-        kategoriler kullanıyor (bkz. mgm.gov.tr/meteouyari), ama bunların
-        MGM'nin JSON yanıtındaki gerçek alan adları doğrulanmadan
-        varsayılmadı.
+        İlçe bazlı sarı/turuncu/kırmızı uyarılar, en ağır seviyeden başlayarak.
+        Aynı duyuru farklı ilçeler için farklı seviyedeyse her seviye ayrı
+        öğedir. `il`/`ilce` verilirse yalnızca o yeri kapsayanlar döner.
       parameters:
         - name: il
           in: query
           required: false
-          description: >
-            MGM'ye doğrudan parametre olarak iletilir. Filtrenin MGM
-            tarafında gerçekten desteklenip desteklenmediği doğrulanamadı
-            (aktif uyarı olmadığından test edilemedi). Zararsız bir
-            passthrough'tur.
-          schema:
-            type: string
-            example: istanbul
+          schema: { type: string, example: mersin }
+        - name: ilce
+          in: query
+          required: false
+          description: "`il` ile birlikte kullanılır."
+          schema: { type: string, example: mut }
       responses:
         "200":
-          description: MGM'nin ham uyarı verisi (dönüştürülmemiş)
+          description: Uyarılar (yoksa liste boş, seviye `yesil`)
           content:
             application/json:
               schema:
@@ -166,13 +157,40 @@ paths:
                   veri:
                     type: object
                     properties:
-                      ham:
+                      enYuksekSeviye: { type: string, enum: [yesil, sari, turuncu, kirmizi] }
+                      kaynak: { type: string, example: mgm-meteouyari }
+                      uyarilar:
                         type: array
-                        description: MGM'den geldiği gibi, dönüştürülmemiş dizi. Aktif uyarı yoksa boş.
-                        items: { type: object }
-                      not:
-                        type: string
-                        description: Şemanın neden doğrulanamadığını açıklayan not.
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            no: { type: integer, example: 2026122604 }
+                            seviye: { type: string, enum: [sari, turuncu, kirmizi] }
+                            seviyeKodu: { type: integer, example: 1 }
+                            hadiseler:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  kod: { type: string, example: snow }
+                                  ad: { type: string, example: Kar }
+                            aciklama: { type: string, nullable: true }
+                            baslangic: { type: string, format: date-time, description: UTC }
+                            bitis: { type: string, format: date-time, description: UTC }
+                            gunler:
+                              type: array
+                              items: { type: string, enum: [bugun, yarin] }
+                            ilceler:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  merkezId: { type: integer, example: 93308 }
+                                  il: { type: string, nullable: true, example: Mersin }
+                                  ilce: { type: string, nullable: true, example: Mut }
+        "404":
+          $ref: "#/components/responses/BulunamadiHatasi"
         "502":
           description: MGM'ye ulaşılamadı
           content:

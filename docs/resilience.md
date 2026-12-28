@@ -144,21 +144,13 @@ Verilen enlem ve boylam koordinatları üzerinden hava durumu bilgisini getirir.
 >
 > **Nominatim cache'i:** Koordinatlar cache anahtarına girmeden önce 3 ondalık basamağa (≈110 m) yuvarlanır ve Nominatim'e de yuvarlanmış değer sorulur. Telefon GPS'i aynı yerde dururken bile son basamaklarda oynadığı için ham koordinatla cache isabeti neredeyse hiç olmazdı. "Adres bulunamadı" sonucu (deniz vb.) de cache'lenir, böylece aynı noktayı tekrar tekrar Nominatim'e sormaz. Nominatim'e giden konum bilgisi de bu yüzden ~110 m hassasiyete iner. Bağlantı hatası cache'lenmez, sonraki istek yeniden dener.
 
-## Meteorolojik Uyarılar (`/uyarilar`) - Deneysel
+## Meteorolojik Uyarılar (`/uyarilar`)
 
-Sistem, doğrulanmamış veri yapıları üzerinde hatalı dönüşümler (mapping) yapmamak adına, MGM'den dönen uyarı verilerini hiçbir alan adını değiştirmeden doğrudan istemciye iletir (passthrough). 
+MGM MeteoUyarı'nın bugün ve yarın listeleri (`meteoalarm/today`, `meteoalarm/tomorrow`) ilçe bazında düzenlenir. `?il=` ve `?ilce=` ile süzülebilir.
 
-MGM'nin resmi MeteoUYARI sistemine (mgm.gov.tr/meteouyari) göre beklenen kavramsal şema şu şekildedir:
-
-* **Şiddet (Renk Kodları):** Yeşil (Tehlike Yok) → Sarı (Potansiyel Tehlike) → Turuncu (Tehlikeli) → Kırmızı (Çok Tehlikeli)
-* **Hadise Tipi:** Soğuk, Sıcak, Sis, Zirai Don, Buzlanma ve Don, Toz Taşınımı, Kar Erimesi, Çığ, Kar, Gökgürültülü Sağanak Yağış, Rüzgar, Yağmur
-* **Kapsam:** Bugün ve Yarın (İl/İlçe bazlı)
-
-> **Not:** Geliştirme sürecinde aktif bir meteorolojik uyarı bulunmadığından, MGM'nin JSON yanıtındaki kesin alan (field) isimleri henüz tam olarak doğrulanmamış ve haritalanmamıştır. Bu nedenle veri olduğu gibi aktarılır.
-
-### İl Bazlı Filtreleme Davranışı
-
-Sorgu içinde gönderilen `il` parametresi MGM sunucularına doğrudan iletilir. Ancak aktif uyarı eksikliği nedeniyle MGM'nin uç noktasında bu filtrelemenin çalışıp çalışmadığı henüz doğrulanamamıştır. MGM'nin bu parametreyi yoksayması senaryosunda sistem hata fırlatmaz. En kötü senaryoda herhangi bir filtre uygulanmamış tam uyarı listesini döndürür.
+* **Seviye:** `sari` → `turuncu` → `kirmizi`. Uyarı yoksa `enYuksekSeviye` `yesil` olur. Aynı duyuru farklı ilçeler için farklı seviyedeyse her seviye ayrı öğedir.
+* **Kısmi hata:** İki günden biri alınamazsa istek hata döner; eksik liste "uyarı yok" gibi gösterilmez. İlçe adları listesi (`meteoalarm/towns`) alınamazsa uyarılar yalnızca `merkezId` ile döner.
+* **Bildirim:** `weather.warning_issued` alarmı her yeni uyarıda ve seviye değiştiğinde bir kez tetiklenir.
 
 ## Environment Variables
 

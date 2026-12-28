@@ -11,42 +11,7 @@ from ._errors import MGMWeatherError
 
 
 class _SondurumMixin:
-    """Uyarilar, istasyon cozumleme, anlik durum."""
-
-    def uyarilar(self, il: str | None = None) -> dict[str, Any]:
-        """
-        MGM'nin meteorolojik uyarı (MeteoUYARI) verisini döndürür.
-
-        Önemli: bu metod diğerlerinden farklı çalışır. Bu kodun yazıldığı
-        sırada aktif bir uyarı olmadığı için `alarmlar` uç noktasının ham
-        JSON şeması doğrulanamadı, bu yüzden veri dönüştürülmeden MGM'den
-        geldiği gibi döner. Alan adlarını tahmin ederek Türkçeleştirmeye
-        çalışmaz. Sebep: bu projede daha önce böyle bir tahmin
-        (ilce_istasyonu'nun eski filtreleme mantığı) yanlış çıkıp gerçek
-        veriyi "bulunamadı" göstermişti, aynı hata tekrarlanmasın diye
-        ham geçiş tercih edildi.
-
-        `il` verilirse MGM'ye doğrudan parametre olarak iletilir. Bunun
-        gerçekten filtrelediği doğrulanamadı, zararsız bir passthrough'tur.
-
-        Gerçek bir uyarı aktifken bu metod tekrar çalıştırılıp MGM'nin
-        döndürdüğü gerçek alan adları görülmeli, ancak o zaman anlamlı
-        bir dönüşüm katmanı eklemek güvenli olur.
-        """
-        params: dict[str, Any] = {}
-        if il:
-            params["il"] = _tr_normalize(il)
-        data = self._get("alarmlar", params or None)
-        return {
-            "ham": data if data is not None else [],
-            "not": (
-                "MGM'nin şu anki (bu kodun yazıldığı sıradaki) yanıtı boştu "
-                "çünkü aktif bir uyarı yoktu, alan adları bu yüzden ham "
-                "olarak geçiliyor, doğrulanmış bir şema/dönüşüm henüz yok."
-            ),
-        }
-
-
+    """Istasyon cozumleme, anlik durum."""
 
     def il_istasyonlari(self, il: str) -> list[dict[str, Any]]:
         """

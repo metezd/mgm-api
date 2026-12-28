@@ -9,7 +9,7 @@ from unittest.mock import patch
 import api.models as api_models
 import app as app_module
 from app import AlertHatasi, FavoriHatasi
-from mgm_client import MGMWeatherError
+from mgm_client import MGMWeatherError, MGMYerBulunamadiError
 
 
 class _SahteRedisClient:
@@ -178,10 +178,12 @@ class FakeMGM:
             "tahmin": [{"tarih": "2026-08-14", "durum": "Parçalı Bulutlu"}],
         }
 
-    def uyarilar(self, il: str | None = None):
+    def uyarilar(self, il: str | None = None, ilce: str | None = None):
         if il == "coken-il":
             raise MGMWeatherError("MGM'ye ulaşılamadı (simülasyon).")
-        return {"ham": [], "not": "test notu"}
+        if il == "olmayan-il":
+            raise MGMYerBulunamadiError("'olmayan-il' adında bir il bulunamadı.")
+        return {"enYuksekSeviye": "yesil", "uyarilar": [], "kaynak": "mgm-meteouyari"}
 
     def gunluk_tahmin(self, istasyon_id: int | str):
         if istasyon_id == "coken-istasyon":
@@ -374,13 +376,18 @@ class TestAppIntegration(unittest.TestCase):
         self.assertEqual(data["veri"]["durum"], "belirsiz")
         self.assertEqual(len(data["veri"]["secenekler"]), 2)
 
-    def test_uyarilar_basarili_ham_ve_not_doner(self):
+    def test_uyarilar_bilinmeyen_il_404_doner(self):
+        self.assertEqual(self.client.get("/uyarilar?il=olmayan-il").status_code, 404)
+
+    def test_uyarilar_ilce_tek_basina_400_doner(self):
+        self.assertEqual(self.client.get("/uyarilar?ilce=Mut").status_code, 400)
+
+    def test_uyarilar_basarili(self):
         resp = self.client.get("/uyarilar")
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertTrue(data["basarili"])
-        self.assertIn("ham", data["veri"])
-        self.assertIn("not", data["veri"])
+        self.assertEqual(data["veri"]["uyarilar"], [])
 
     def test_uyarilar_il_parametresiyle_calisir(self):
         resp = self.client.get("/uyarilar?il=istanbul")
@@ -1501,23 +1508,39 @@ class TestAlertTransitions(unittest.TestCase):
         self.assertFalse(tetiklendi)
         self.assertIsNone(olcum["ruzgarHizi"])
 
-    def test_uyari_yokken_uyari_yayinlaninca_tetiklenir(self):
+    def _uyari_degerlendir(self, son_durum, *uyarilar):
         alert = self._alert_olustur("weather.warning_issued")
-        alert["sonDurum"] = {"aktifUyariVar": False}
+        alert["ilce"] = "Mut"
+        alert["sonDurum"] = son_durum
         app_module.mgm = FakeMGM()
-        with patch.object(app_module.mgm, "uyarilar", return_value={"ham": [{"baslik": "test"}]}):
-            tetiklendi, olcum = app_module._alert_degerlendir(alert)
+        yanit = {
+            "enYuksekSeviye": uyarilar[0][1] if uyarilar else "yesil",
+            "uyarilar": [{"id": kimlik, "seviye": seviye} for kimlik, seviye in uyarilar],
+        }
+        with patch.object(app_module.mgm, "uyarilar", return_value=yanit) as mock:
+            sonuc = app_module._alert_degerlendir(alert)
+        mock.assert_called_once_with(il="İstanbul", ilce="Mut")
+        return sonuc
+
+    def test_uyari_yokken_uyari_yayinlaninca_tetiklenir(self):
+        tetiklendi, olcum = self._uyari_degerlendir({"aktifUyariVar": False}, ("a", "sari"))
         self.assertTrue(tetiklendi)
-        self.assertTrue(olcum["aktifUyariVar"])
+        self.assertEqual(
+            olcum, {"aktifUyariVar": True, "enYuksekSeviye": "sari", "uyariIdleri": ["a:sari"]}
+        )
 
     def test_uyari_ilk_kontrolde_hic_tetiklenmez(self):
         # sonDurum yok (ilk kontrol) -> geçiş algılanamaz, tetiklenmez
-        alert = self._alert_olustur("weather.warning_issued")
-        app_module.mgm = FakeMGM()
-        with patch.object(app_module.mgm, "uyarilar", return_value={"ham": [{"baslik": "test"}]}):
-            tetiklendi, olcum = app_module._alert_degerlendir(alert)
+        tetiklendi, olcum = self._uyari_degerlendir(None, ("a", "sari"))
         self.assertFalse(tetiklendi)
         self.assertTrue(olcum["aktifUyariVar"])
+
+    def test_uyari_suruyorsa_tekrar_tetiklenmez_yenisi_gelirse_tetiklenir(self):
+        onceki = {"aktifUyariVar": True, "uyariIdleri": ["a:sari"]}
+        self.assertFalse(self._uyari_degerlendir(onceki, ("a", "sari"))[0])
+        self.assertTrue(self._uyari_degerlendir(onceki, ("a", "sari"), ("b", "sari"))[0])
+        self.assertTrue(self._uyari_degerlendir(onceki, ("a", "turuncu"))[0])
+        self.assertFalse(self._uyari_degerlendir(onceki)[0])
 
     def test_don_riski_esigi_asinca_tetiklenir(self):
         alert = self._alert_olustur("weather.frost_risk", esik="Orta Don")

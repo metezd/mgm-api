@@ -97,7 +97,7 @@ class WeatherProvider(abc.ABC):
     def akilli_ozet(self, il: str, ilce: str | None = None) -> dict[str, Any]: ...
 
     @abc.abstractmethod
-    def uyarilar(self, il: str | None = None) -> dict[str, Any]: ...
+    def uyarilar(self, il: str | None = None, ilce: str | None = None) -> dict[str, Any]: ...
 
     @abc.abstractmethod
     def en_dusuk_sicakliklar(self, tarih: str | None = None) -> dict[str, Any]: ...
@@ -186,8 +186,8 @@ class MGMAdapter(WeatherProvider):
     def akilli_ozet(self, il, ilce=None):
         return self._mgm.akilli_ozet(il, ilce)
 
-    def uyarilar(self, il=None):
-        return self._mgm.uyarilar(il)
+    def uyarilar(self, il=None, ilce=None):
+        return self._mgm.uyarilar(il, ilce)
 
     def en_dusuk_sicakliklar(self, tarih=None):
         return self._mgm.en_dusuk_sicakliklar(tarih)

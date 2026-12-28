@@ -6,6 +6,13 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
 
 ## [Yayınlanmadı]
 
+- **MeteoUyarı:** `/uyarilar` artık MGM'nin gerçek uyarı servisini
+  (`meteoalarm`) kullanır ve seviye, hadise, açıklama, süre ve ilçeleri düzenli
+  alanlarla döner. `?ilce=` eklendi. **Uyumsuz değişiklik:** eski `ham` ve `not`
+  alanları kaldırıldı.
+  `weather.warning_issued` alarmı yer bazlı çalışır; yeni uyarıda ve seviye
+  değişince tetiklenir.
+
 - **MGM tahmin düzeltmeleri:**
   1. **Günler bir gün kayıyordu.** MGM yanıtındaki `Gun1` yarındır, kod bugün
      sayıyordu. Tarihler artık `tarihGunN` alanından okunur, bugünün tahmini

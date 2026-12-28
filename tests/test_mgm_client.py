@@ -13,6 +13,7 @@ from mgm_client import (
     MGMCircuitOpenError,
     MGMWeather,
     MGMWeatherError,
+    MGMYerBulunamadiError,
     _tr_normalize,
     turkiye_illeri,
 )
@@ -1584,65 +1585,146 @@ class TestTahminAyriTTL(unittest.TestCase):
         self.assertEqual(client._tahmin_ttl(), 0)
 
 
-class _UyariSession:
-    """merkezler gibi diğer uçlara dokunmayan, sadece
-    alarmlar isteklerini kaydeden minimal sahte oturum."""
+class _YolSession:
+    """URL'nin son bölümüne göre yanıt veren sahte oturum. Exception verilirse
+    fırlatır."""
 
-    def __init__(self, payload):
-        self.payload = payload
-        self.calls: list[tuple] = []
+    def __init__(self, yanitlar: dict[str, Any]):
+        self.yanitlar = yanitlar
+        self.calls: list[tuple[str, dict]] = []
 
-    def get(self, url, params=None, **kwargs):
-        self.calls.append((url, dict(params or {})))
-        return _DummyResponse(self.payload)
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs.get("params") or {}))
+        for son, yanit in self.yanitlar.items():
+            if url.endswith(son):
+                if isinstance(yanit, Exception):
+                    raise yanit
+                return _DummyResponse(yanit)
+        raise AssertionError(f"Beklenmeyen istek: {url}")
+
+
+_ILCE_KATALOGU = [
+    {"merkezId": 93302, "ilPlaka": 33, "il": "Mersin", "ilce": "Erdemli", "enlem": 36.605, "boylam": 34.308},
+    {"merkezId": 93308, "ilPlaka": 33, "il": "Mersin", "ilce": "Mut", "enlem": 36.645, "boylam": 33.437},
+    {"merkezId": 95301, "ilPlaka": 53, "il": "Rize", "ilce": "Rize Merkez", "enlem": 41.04, "boylam": 40.501},
+    {"merkezId": 90107, "ilPlaka": 1, "il": "Adana", "ilce": "Çukurova", "enlem": 0, "boylam": 0},
+]
+
+
+def _meteouyari(kimlik, baslangic="2026-12-27T09:00:00.000Z", **ilceler):
+    """meteoalarm/{today,tomorrow} öğesi. MGM boş seviyelerin `text`ini vermez."""
+    seviyeler = ("yellow", "orange", "red")
+    return {
+        "_id": kimlik,
+        "alertNo": 2026122604,
+        "text": {s: f"{s} açıklaması" for s in seviyeler if ilceler.get(s)},
+        "weather": {s: ["thunderstorm", "snow"] if ilceler.get(s) else [] for s in seviyeler},
+        "towns": {s: ilceler.get(s, []) for s in seviyeler},
+        "begin": baslangic,
+        "end": "2026-12-28T00:00:00.000Z",
+        "insertDate": "2026-12-26T08:24:32.682Z",
+    }
 
 
 class TestUyarilar(unittest.TestCase):
-    """uyarilar()'ın MGM şemasını tahmin etmeden ham geçiş yaptığını,
-    il parametresini doğru ilettiğini/iletmediğini doğrular. Gerçek bir
-    uyarı örneği görmediğimiz için alan bazlı bir dönüşüm YOK
-    """
+    """uyarilar(): MGM MeteoUyarı yanıtının il/ilçe bazında düzenlenmesi."""
 
-    def test_bos_liste_donerse_ham_bos_liste_ve_not_iceriyor(self):
-        session = _UyariSession([])
+    def _client(self, bugun=(), yarin=(), katalog=None):
         client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
+        client.session = _YolSession(
+            {
+                "/meteoalarm/today": list(bugun),
+                "/meteoalarm/tomorrow": list(yarin),
+                "/meteoalarm/towns": _ILCE_KATALOGU if katalog is None else katalog,
+            }
+        )
+        return client
 
-        sonuc = client.uyarilar()
-        self.assertEqual(sonuc["ham"], [])
-        self.assertIn("not", sonuc)
-        self.assertIn("bu kodun yazıldığı sıradaki", sonuc["not"])
+    def test_uyari_yoksa_yesil_ve_bos_liste(self):
+        self.assertEqual(
+            self._client().uyarilar(),
+            {"enYuksekSeviye": "yesil", "uyarilar": [], "kaynak": "mgm-meteouyari"},
+        )
 
-    def test_il_verilmezse_parametresiz_istek_atilir(self):
-        session = _UyariSession([])
+    def test_uyari_alanlari_duzenlenir(self):
+        sonuc = self._client(yarin=[_meteouyari("a1", yellow=[93302])]).uyarilar()
+        self.assertEqual(sonuc["enYuksekSeviye"], "sari")
+        self.assertEqual(
+            sonuc["uyarilar"],
+            [
+                {
+                    "id": "a1",
+                    "no": 2026122604,
+                    "seviye": "sari",
+                    "seviyeKodu": 1,
+                    "hadiseler": [
+                        {"kod": "thunderstorm", "ad": "Gökgürültülü Sağanak Yağış"},
+                        {"kod": "snow", "ad": "Kar"},
+                    ],
+                    "aciklama": "yellow açıklaması",
+                    "baslangic": "2026-12-27T09:00:00.000Z",
+                    "bitis": "2026-12-28T00:00:00.000Z",
+                    "gunler": ["yarin"],
+                    "ilceler": [{"merkezId": 93302, "il": "Mersin", "ilce": "Erdemli"}],
+                }
+            ],
+        )
+
+    def test_iki_gunu_kapsayan_uyari_tek_oge_olur(self):
+        uyari = _meteouyari("a1", yellow=[93302])
+        sonuc = self._client(bugun=[uyari], yarin=[uyari]).uyarilar()
+        self.assertEqual([u["gunler"] for u in sonuc["uyarilar"]], [["bugun", "yarin"]])
+
+    def test_seviyeler_ayrilir_ve_agirdan_hafife_siralanir(self):
+        client = self._client(
+            bugun=[_meteouyari("a1", yellow=[93302], red=[95301]), _meteouyari("a2", orange=[93308])]
+        )
+        self.assertEqual(
+            [(u["id"], u["seviye"]) for u in client.uyarilar()["uyarilar"]],
+            [("a1", "kirmizi"), ("a2", "turuncu"), ("a1", "sari")],
+        )
+
+    def test_il_ve_ilce_filtresi(self):
+        client = self._client(bugun=[_meteouyari("a1", yellow=[93302, 93308], red=[95301])])
+        mersin = client.uyarilar("mersin")["uyarilar"]
+        self.assertEqual([i["ilce"] for i in mersin[0]["ilceler"]], ["Erdemli", "Mut"])
+        self.assertEqual(len(mersin), 1)
+        self.assertEqual(
+            [i["ilce"] for i in client.uyarilar("Mersin", "mut")["uyarilar"][0]["ilceler"]], ["Mut"]
+        )
+        for ad in ("Merkez", "Rize", "Rize Merkez"):
+            self.assertEqual(client.uyarilar("Rize", ad)["enYuksekSeviye"], "kirmizi")
+        self.assertEqual(client.uyarilar("Adana")["uyarilar"], [])
+
+    def test_bilinmeyen_yer_hata_verir(self):
+        client = self._client()
+        with self.assertRaises(MGMYerBulunamadiError):
+            client.uyarilar("Atlantis")
+        with self.assertRaises(MGMYerBulunamadiError):
+            client.uyarilar("Mersin", "Atlantis")
+
+    def test_ilce_katalogu_cokerse_uyari_yine_doner(self):
+        client = self._client(
+            bugun=[_meteouyari("a1", red=[95301, 93302])], katalog=requests.ConnectionError("x")
+        )
+        sonuc = client.uyarilar("Rize")
+        self.assertEqual(
+            sonuc["uyarilar"][0]["ilceler"], [{"merkezId": 95301, "il": None, "ilce": None}]
+        )
+        with self.assertRaises(MGMWeatherError):
+            client.uyarilar("Rize", "Merkez")
+
+    def test_mgm_hatasi_uyari_yok_gibi_gosterilmez(self):
         client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        client.uyarilar()
-        _, params = session.calls[0]
-        self.assertNotIn("il", params)
-
-    def test_il_verilirse_mgmye_dogrudan_parametre_olarak_gonderilir(self):
-        session = _UyariSession([])
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        client.uyarilar("İstanbul")
-        _, params = session.calls[0]
-        self.assertEqual(params.get("il"), "istanbul")
-
-    def test_dolu_veri_donerse_donusturmeden_oldugu_gibi_gecer(self):
-        # MGM'nin gerçek alan adlarını bilmiyoruz, kasıtlı olarak
-        # "bilmediğimiz" alan adlarıyla bir örnek veriyoruz
-        mgm_ham_ornek = [
-            {"bilinmeyenAlan1": "sarı", "bilinmeyenAlan2": "fırtına", "il": "Rize"}
-        ]
-        session = _UyariSession(mgm_ham_ornek)
-        client = MGMWeather(cache_ttl_seconds=0, timeout=1, retry_total=0)
-        client.session = session
-
-        sonuc = client.uyarilar()
-        self.assertEqual(sonuc["ham"], mgm_ham_ornek)  # birebir aynı, dönüşüm yok
+        client.session = _YolSession(
+            {
+                "/meteoalarm/towns": _ILCE_KATALOGU,
+                "/meteoalarm/today": [],
+                "/meteoalarm/tomorrow": requests.ConnectionError("x"),
+            }
+        )
+        with self.assertRaises(MGMWeatherError):
+            client.uyarilar()
 
 
 class _KonumSession:

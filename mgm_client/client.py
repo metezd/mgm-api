@@ -14,6 +14,7 @@ from ._ozet import _OzetMixin
 from ._sondurum import _SondurumMixin
 from ._tahmin import _TahminMixin
 from ._turkiye_geneli import _TurkiyeGeneliMixin
+from ._uyari import _UyariMixin
 
 
 @dataclass
@@ -27,6 +28,7 @@ class MGMWeather(
     _HaritaMixin,
     _AramaMixin,
     _OzetMixin,
+    _UyariMixin,
 ):
     """servis.mgm.gov.tr uç noktalarına istek atan istemci (bkz. paket
     docstring'i, mgm_client/__init__.py). Alan tanımları _MGMWeatherTemel'de,

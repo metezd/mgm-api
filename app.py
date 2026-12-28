@@ -186,7 +186,7 @@ from api.models import (
     TopluGovdeModel,
     WebhookPayloadModel,
 )
-from mgm_client import MGMWeather, MGMWeatherError, turkiye_illeri
+from mgm_client import MGMWeather, MGMWeatherError, MGMYerBulunamadiError, turkiye_illeri
 from weather_provider import MGMAdapter, WeatherProvider
 
 app = Flask(__name__)
@@ -289,6 +289,8 @@ _mgm_istemcisi = MGMWeather(
     ),
     deniz_ttl_saniye=int(os.getenv("MGM_DENIZ_TTL_SANIYE", "1800")),
     sondurum_ttl_saniye=int(os.getenv("MGM_SONDURUM_TTL_SANIYE", "1800")),
+    uyari_ttl_saniye=int(os.getenv("MGM_UYARI_TTL_SANIYE", "300")),
+    ilce_katalogu_ttl_saniye=int(os.getenv("MGM_ILCE_KATALOGU_TTL_SANIYE", str(7 * 24 * 3600))),
     piri_reis_ttl_saniye=int(os.getenv("MGM_PIRI_REIS_TTL_SANIYE", "1800")),
     piri_reis_max_mesafe_km=float(os.getenv("MGM_PIRI_REIS_MAX_MESAFE_KM", "60")),
     redis_url=os.getenv("REDIS_URL") or os.getenv("MGM_REDIS_URL") or None,
@@ -897,13 +899,17 @@ def _alert_degerlendir(alert: dict) -> tuple[bool, dict]:
     onceki = alert.get("sonDurum") or {}
 
     if tur == "weather.warning_issued":
-        uyari = mgm.uyarilar(il=il)
-        ham = uyari.get("ham") if isinstance(uyari, dict) else None
-        var_mi = bool(ham)
-        olcum = {"aktifUyariVar": var_mi}
-        onceki_var_mi = onceki.get("aktifUyariVar")
-        tetiklendi = onceki_var_mi is not None and not onceki_var_mi and var_mi
-        return tetiklendi, olcum
+        uyari = mgm.uyarilar(il=il, ilce=ilce)
+        # Seviye de kimliğe girer: sarıdan turuncuya çıkan uyarı yeni sayılır
+        kimlikler = sorted(f"{u['id']}:{u['seviye']}" for u in uyari["uyarilar"])
+        olcum = {
+            "aktifUyariVar": bool(kimlikler),
+            "enYuksekSeviye": uyari["enYuksekSeviye"],
+            "uyariIdleri": kimlikler,
+        }
+        # İlk kontrolde yalnızca mevcut durum kaydedilir
+        yeniler = set(kimlikler) - set(onceki.get("uyariIdleri") or [])
+        return bool(onceki) and bool(yeniler), olcum
 
     if tur == "weather.frost_risk":
         istasyon_id = _tahmin_istasyon_id_getir(il, ilce)
@@ -1284,11 +1290,15 @@ def ara():
 
 @app.get("/uyarilar")
 def uyarilar():
-    il, _, hata = _konum_dogrula(request.args.get("il"))
+    il, ilce, hata = _konum_dogrula(request.args.get("il"), request.args.get("ilce"))
     if hata:
         return hata
+    if ilce and not il:
+        return jsonify({"basarili": False, "hata": "'ilce' için 'il' de verilmelidir."}), 400
     try:
-        return jsonify({"basarili": True, "veri": mgm.uyarilar(il)})
+        return jsonify({"basarili": True, "veri": mgm.uyarilar(il, ilce)})
+    except MGMYerBulunamadiError as exc:
+        return _hata_yanit(exc, 404)
     except MGMWeatherError as exc:
         return _hata_yanit(exc, 502)
 

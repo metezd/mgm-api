@@ -27,7 +27,7 @@ from ._constants import (
     REDIS_STARTUP_RETRY_DELAY_SECONDS,
     _tr_normalize,
 )
-from ._errors import MGMCircuitOpenError, MGMWeatherError
+from ._errors import MGMCircuitOpenError, MGMWeatherError, MGMYerBulunamadiError
 from .client import MGMWeather
 from .iller import TURKIYE_ILLERI, turkiye_illeri
 
@@ -39,6 +39,7 @@ __all__ = [
     "MGMCircuitOpenError",
     "MGMWeather",
     "MGMWeatherError",
+    "MGMYerBulunamadiError",
     "__version__",
     "_dt",
     "_tr_normalize",

@@ -77,6 +77,8 @@ class _MGMWeatherTemel:
     # kez güncellenir, uzunca bir TTL yeterli
     sondurum_ttl_saniye: int = 1800
     piri_reis_ttl_saniye: int = 1800
+    uyari_ttl_saniye: int = 300
+    ilce_katalogu_ttl_saniye: int = 604_800  # 7 gün, ilçeler nadiren değişir
     # verilen koordinata en yakın istasyon mesafeden uzaksa çalışmıyo kabul edilip Open-Meteo'ya düşülür
     piri_reis_max_mesafe_km: float = 60.0
     redis_url: str | None = None
