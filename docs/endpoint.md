@@ -41,7 +41,7 @@ Rate Limit
 - JSON body en fazla `APP_MAX_JSON_BODY_BYTES`, yanıt en fazla `APP_MAX_RESPONSE_BYTES` byte olabilir.
 - Webhook URL en fazla `APP_MAX_WEBHOOK_URL_LENGTH` karakter olabilir; liste başına alert sayısı `APP_ALERT_MAX_KAYIT` ile sınırlıdır.
 - Depolama: REDIS_URL varsa sayaçlar Redis'te tutulur, tüm instance'lar paylaşır; Redis sayacı atomik Lua script ile artırılır.
-- Proxy arkasında çalışıyorsanız yalnızca kendi proxy ağlarınızı `APP_TRUSTED_PROXY_CIDRS` ile tanımlayın. Boş bırakılırsa `X-Forwarded-For` yok sayılır.
+- Proxy arkasında çalışıyorsanız yalnızca kendi proxy ağlarınızı `APP_TRUSTED_PROXY_CIDRS` ile tanımlayın. Boş bırakılırsa `X-Forwarded-For` yok sayılır. Zincirde birden çok proxy varsa (ör. Cloudflare + yük dengeleyici) hepsini ekleyin; aksi halde limit son bilinmeyen proxy'nin IP'sine uygulanır.
 
 Favoriler
 ---------
