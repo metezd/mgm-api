@@ -6,6 +6,18 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
 
 ## [Yayınlanmadı]
 
+- **Cache süreleri ayarlandığı kadar geçerli:** Kendi TTL'i olan veriler
+  (tahmin 3 saat, il sınırları 30 gün, deniz/Türkiye geneli 30 dk vb.)
+  `MGM_CACHE_TTL` + SWR kadar (varsayılan 6 dk) saklandığı için erken
+  siliniyordu. Artık her kayıt kendi TTL'i + SWR kadar tutulur.
+  1. `guncel_durum`: saat başı ölçüm penceresinden önce alınan kayıt, pencere
+     bittikten sonra taze sayılmaz.
+  2. `gunluk_tahmin`: cache anahtarı günü içerir; dün alınan yanıt bugünün
+     tarihleriyle etiketlenmez.
+  3. **Düzeltme:** Tahmin tarihleri sunucu saatine göre değil İstanbul saatine
+     göre hesaplanır. UTC'de çalışan Docker imajında 00:00–03:00 arası tarihler
+     bir gün geri kalıyordu.
+
 - **Nominatim cache'i — GPS titremesi ve "adres yok" sonucu:**
   1. Koordinatlar cache anahtarına girmeden önce 3 ondalık basamağa (≈110 m)
      yuvarlanır (`NOMINATIM_KOORDINAT_BASAMAK`); Nominatim'e de yuvarlanmış değer

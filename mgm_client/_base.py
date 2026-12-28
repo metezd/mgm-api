@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime as _dt
 import hashlib
 import json
+import math
 import threading
 import time
 import unicodedata
@@ -11,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 from urllib.parse import unquote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -236,13 +239,28 @@ class _MGMWeatherTemel:
             self._redis_available = True
 
     # Düşük seviye yardımcılar
-    def _cache_omru(self) -> int:
-        """Bir cache kaydının diskte/ bellekte tutulacağı toplam süre (TTL + SWR)."""
+    def _cache_omru(self, ttl: float | None = None) -> int:
+        """Bir cache kaydının Redis'te/bellekte tutulacağı toplam süre (TTL + SWR).
+        `ttl` verilmezse statik `cache_ttl_seconds` kullanılır."""
         swr = self.stale_while_revalidate_seconds if self._swr_aktif() else 0
-        return self.cache_ttl_seconds + swr
+        return math.ceil((self.cache_ttl_seconds if ttl is None else ttl) + swr)
+
+    def _yerel_simdi(self) -> _dt.datetime:
+        """`guncel_zaman_dilimi`ndeki (Europe/Istanbul) şu an. Sunucu saat
+        diliminden bağımsızdır: Docker imajı UTC'de çalışır. Dilim
+        çözümlenemezse sabit UTC+3 kullanılır."""
+        try:
+            tz: _dt.tzinfo = ZoneInfo(self.guncel_zaman_dilimi)
+        except (ZoneInfoNotFoundError, OSError):
+            tz = _dt.timezone(_dt.timedelta(hours=3))
+        return _dt.datetime.now(tz)
 
     def _cached_get(
-        self, key: str, loader: Callable[[], Any], ttl_override: float | None = None
+        self,
+        key: str,
+        loader: Callable[[], Any],
+        ttl_override: float | None = None,
+        saklama_ttl: float | None = None,
     ) -> Any:
         """Stale-while-revalidate cache akışı.
 
@@ -253,8 +271,13 @@ class _MGMWeatherTemel:
         `ttl_override` verilirse `self.cache_ttl_seconds` yerine kullanılır
         örn. guncel_durum() saat başına göre dinamik TTL uygulamak için
         bunu kullanır. Diğer tüm çağrılar statik `cache_ttl_seconds`'ta kalır.
+
+        Kayıt `ttl_override` + SWR süresi kadar saklanır. TTL okuma anına göre
+        değişiyorsa `saklama_ttl` ile alabileceği en büyük değer verilir; yoksa
+        kısa TTL anında yazılan kayıt, TTL uzadığında çoktan silinmiş olur.
         """
         ttl = self.cache_ttl_seconds if ttl_override is None else ttl_override
+        omur = self._cache_omru(ttl if saklama_ttl is None else max(ttl, saklama_ttl))
         loader = self._izlenen_loader(key, loader)
         kayit = self._kayit_sec(key)
         if kayit is not None:
@@ -268,12 +291,12 @@ class _MGMWeatherTemel:
                 logger.info("Cache hit (stale, arka planda yenileniyor): %s", key)
                 CACHE_SONUC_SAYAC.labels(sonuc="stale_hit").inc()
                 if self._renew_try_lock(key):
-                    self._arka_planda_yenile(key, loader)
+                    self._arka_planda_yenile(key, loader, omur)
                 return payload
 
         logger.info("Cache miss: %s", key)
         CACHE_SONUC_SAYAC.labels(sonuc="miss").inc()
-        return self._yukle_singleton(key, loader)
+        return self._yukle_singleton(key, loader, omur)
 
     @staticmethod
     def _kaynak_from_key(key: str) -> str:
@@ -313,7 +336,9 @@ class _MGMWeatherTemel:
             return redis_kayit
         return self._cache_get(key)
 
-    def _yukle_singleton(self, key: str, loader: Callable[[], Any]) -> Any:
+    def _yukle_singleton(
+        self, key: str, loader: Callable[[], Any], omur: int | None = None
+    ) -> Any:
         """Cache miss'te aynı anahtar için tek yükleme garantisi (single-flight).
 
         Ilk istek lider olur ve loader'ı çalıştırıp eşzamanlı istekler aynı
@@ -332,9 +357,9 @@ class _MGMWeatherTemel:
         if lider:
             try:
                 sonuc = loader()
-                self._cache_set(key, sonuc)
+                self._cache_set(key, sonuc, omur)
                 self._lkg_set(key, sonuc)
-                self._redis_cift_yaz(key, sonuc)
+                self._redis_cift_yaz(key, sonuc, omur)
             except BaseException as exc:
                 if isinstance(exc, MGMWeatherError):
                     # Gerçek istek (ve varsa SWR) başarısız oldu: son çare
@@ -424,15 +449,17 @@ class _MGMWeatherTemel:
         with self._renew_lock:
             self._renewing.discard(key)
 
-    def _arka_planda_yenile(self, key: str, loader: Callable[[], Any]) -> None:
+    def _arka_planda_yenile(
+        self, key: str, loader: Callable[[], Any], omur: int | None = None
+    ) -> None:
         """Stale veri döndükten sonra cache'i arka planda günceller"""
 
         def gorev() -> None:
             try:
                 yeni = loader()
-                self._cache_set(key, yeni)
+                self._cache_set(key, yeni, omur)
                 self._lkg_set(key, yeni)
-                self._redis_cift_yaz(key, yeni)
+                self._redis_cift_yaz(key, yeni, omur)
                 logger.info("Arka plan cache yenileme tamamlandı: %s", key)
             except MGMWeatherError as exc:
                 logger.warning("Arka plan cache yenileme başarısız: %s (%s)", key, exc)
@@ -449,8 +476,11 @@ class _MGMWeatherTemel:
         path: str,
         params: dict[str, Any] | None = None,
         ttl_override: float | None = None,
+        saklama_ttl: float | None = None,
+        anahtar_ek: dict[str, Any] | None = None,
     ) -> Any:
-        cache_key = self._cache_key(path, params)
+        # anahtar_ek yalnızca cache anahtarına girer, MGM'ye gönderilmez
+        cache_key = self._cache_key(path, {**(params or {}), **(anahtar_ek or {})})
         url = f"{self.BASE_URL}/{path}"
 
         def loader() -> Any:
@@ -507,7 +537,9 @@ class _MGMWeatherTemel:
             self._circuit_breaker.basarili()
             return sonuc
 
-        return self._cached_get(cache_key, loader, ttl_override=ttl_override)
+        return self._cached_get(
+            cache_key, loader, ttl_override=ttl_override, saklama_ttl=saklama_ttl
+        )
 
     @staticmethod
     def _cache_key_normalize(value: Any) -> Any:
@@ -576,11 +608,11 @@ class _MGMWeatherTemel:
                 f"Cache yanıtı {CACHE_RESPONSE_MAX_BYTES} byte sınırını aşıyor."
             )
 
-    def _cache_set(self, key: str, payload: Any) -> None:
+    def _cache_set(self, key: str, payload: Any, omur: int | None = None) -> None:
         if self.cache_ttl_seconds <= 0:
             return
         self._cache_response_schema_dogrula(payload)
-        expires_at = time.monotonic() + self._cache_omru()
+        expires_at = time.monotonic() + (self._cache_omru() if omur is None else omur)
         yazilma_zamani = time.time()
         with self._cache_lock:
             if len(self._cache) >= self.cache_max_entries:
@@ -665,7 +697,7 @@ class _MGMWeatherTemel:
                 "Redis LKG yazma hatası",
             )
 
-    def _redis_cift_yaz(self, key: str, payload: Any) -> None:
+    def _redis_cift_yaz(self, key: str, payload: Any, omur: int | None = None) -> None:
         """Normal cache (`_redis_set`) + LKG (`_redis_lkg_set`) yazımını,
         ikisi de aktifse TEK bir Redis pipeline'ında (tek ağ round-trip'i)
         birleştirir. Her başarılı fetch'te bu ikisi ardışık çalıştığı
@@ -689,7 +721,7 @@ class _MGMWeatherTemel:
         if not ana_yazilabilir and not lkg_yazilabilir:
             return
         if not lkg_yazilabilir:
-            self._redis_set(key, payload)
+            self._redis_set(key, payload, omur)
             return
         if not ana_yazilabilir:
             self._redis_lkg_set(key, payload)
@@ -698,7 +730,7 @@ class _MGMWeatherTemel:
         # İkisi de geçerli: TEK pipeline'da birleştir (asıl kazanç burada).
         zaman = time.time()
         sarmali = json.dumps({_CACHED_AT_KEY: zaman, _VALUE_KEY: payload}, ensure_ascii=False)
-        omur = self._cache_omru()
+        omur = self._cache_omru() if omur is None else omur
 
         def _pipeline_calistir() -> None:
             pipe = self.redis_client.pipeline(transaction=False)
@@ -748,14 +780,14 @@ class _MGMWeatherTemel:
             raise MGMWeatherError("Redis cache verisi beklenen formatta değil.")
         return kayit[_VALUE_KEY], float(kayit[_CACHED_AT_KEY])
 
-    def _redis_set(self, key: str, payload: Any) -> None:
+    def _redis_set(self, key: str, payload: Any, omur: int | None = None) -> None:
         if not self._redis_available or self.cache_ttl_seconds <= 0:
             return
         assert self.redis_client is not None
         kayit = {_CACHED_AT_KEY: time.time(), _VALUE_KEY: payload}
         serialized = json.dumps(kayit, ensure_ascii=False)
         # SWR aktifken kayanın erken silinmemesi için TTL + SWR penceresi kadar tut
-        omur = self._cache_omru()
+        omur = self._cache_omru() if omur is None else omur
 
         self._redis_islem(
             lambda: self.redis_client.setex(
