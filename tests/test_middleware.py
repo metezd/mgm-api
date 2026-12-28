@@ -1,9 +1,15 @@
 import ipaddress
+import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import requests
+import yaml
 from flask import Flask
+from waitress.server import create_server
 
+import app as app_module
 from api.middleware import RateLimiter, route_limit_setting, validate_date_range, validate_json_body
 
 _test_app = Flask(__name__)
@@ -236,6 +242,45 @@ class TestRouteLimitSetting(unittest.TestCase):
         # "/favoriler-eski" , "/favoriler" ile başlıyor ama "/" ile ayrılmıyor
         ayarlar = {("GET", "/favoriler"): ("favoriler", 20)}
         self.assertIsNone(route_limit_setting("GET", "/favoriler-eski", ayarlar))
+
+
+class TestWaitressIstemciIp(unittest.TestCase):
+    """client_ip()'yi gerçek bir Waitress sunucusu üzerinden doğrular: Flask
+    test client'ı Waitress'in header temizliğini atladığı için hatayı görmez."""
+
+    def _istemci_ip(self, cidrler: list[str], xff: str) -> str:
+        aglar = tuple(ipaddress.ip_network(c) for c in cidrler)
+        limiter = RateLimiter(lambda: (False, None, "", Exception), aglar)
+        wsgi = Flask(__name__)
+        wsgi.add_url_rule("/", view_func=limiter.client_ip)
+        with patch.object(app_module, "TRUSTED_PROXY_NETWORKS", aglar):
+            ayarlar = app_module._waitress_ayarlari()
+        sunucu = create_server(wsgi, host="127.0.0.1", port=0, **ayarlar)
+        thread = threading.Thread(target=sunucu.run, daemon=True)
+        thread.start()
+        try:
+            return requests.get(
+                f"http://127.0.0.1:{sunucu.effective_port}/",
+                headers={"X-Forwarded-For": xff},
+                timeout=5,
+            ).text
+        finally:
+            sunucu.close()
+
+    def test_guvenilen_proxy_arkasinda_gercek_ip_bulunur(self):
+        self.assertEqual(self._istemci_ip(["127.0.0.0/8"], "85.1.2.3"), "85.1.2.3")
+
+    def test_proxy_tanimli_degilse_header_yok_sayilir(self):
+        self.assertEqual(self._istemci_ip([], "85.1.2.3"), "127.0.0.1")
+
+    def test_render_yaml_aglariyla_zincir_cozulur_ve_sahte_ip_alinmaz(self):
+        yol = Path(__file__).resolve().parent.parent / "render.yaml"
+        web = next(s for s in yaml.safe_load(yol.read_text("utf-8"))["services"] if s["type"] == "web")
+        cidrler = next(e for e in web["envVars"] if e["key"] == "APP_TRUSTED_PROXY_CIDRS")["value"].split(",")
+        # istemcinin uydurduğu IP, gerçek istemci, Cloudflare, Render iç ağı
+        self.assertEqual(
+            self._istemci_ip(cidrler, "1.1.1.1, 85.1.2.3, 172.71.10.20, 10.17.0.5"), "85.1.2.3"
+        )
 
 
 if __name__ == "__main__":

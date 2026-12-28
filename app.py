@@ -385,6 +385,14 @@ TRUSTED_PROXY_NETWORKS = tuple(
         for value in os.getenv("APP_TRUSTED_PROXY_CIDRS", "").split(",")
         if value.strip()
 )
+
+def _waitress_ayarlari() -> dict:
+    """Waitress varsayılan olarak X-Forwarded-* header'larını uygulamaya
+    ulaşmadan siler. Güvenilen proxy tanımlıysa header geçirilir; ona yalnızca
+    bağlantı bu ağlardan geliyorsa RateLimiter.client_ip() güvenir."""
+    return {"clear_untrusted_proxy_headers": not TRUSTED_PROXY_NETWORKS}
+
+
 RATE_LIMIT_REDIS_SCRIPT = """
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then
@@ -1830,7 +1838,7 @@ if __name__ == "__main__":  # pragma: no cover - gerçek sunucu başlatma, enteg
                 "Waitress kurulu değil. `pip install -r requirements.txt` çalıştırın "
                 "veya geçici olarak `APP_SERVER=flask` ile başlatın."
             ) from exc
-        serve(app, host=host, port=port)
+        serve(app, host=host, port=port, **_waitress_ayarlari())
     elif server == "flask":
         debug = os.getenv("FLASK_DEBUG", "1").strip().lower() in {
             "1",

@@ -55,6 +55,12 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
   7 yeni test (`TestRequestId`). 399/399 test geçiyor. Detaylar:
   `docs/development.md`.
 
+- **Proxy arkasında istemci IP'si:** `APP_TRUSTED_PROXY_CIDRS` artık Waitress
+  altında da çalışır. Waitress, `X-Forwarded-For`'u uygulamaya ulaşmadan
+  sildiği için ayar etkisiz kalıyor ve proxy arkasındaki tüm kullanıcılar aynı
+  rate limit kotasını paylaşıyordu. `render.yaml`'a Render ve Cloudflare ağları
+  eklendi.
+
 - **Loglama:** İki somut boşluk kapatıldı.
   1. `logging.basicConfig()` artık `app.py`'nin başında çağrılıyor
      (`LOG_LEVEL` env değişkeniyle ayarlanabilir, varsayılan `INFO`).
