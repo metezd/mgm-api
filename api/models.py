@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import math
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # --- girdi doğrulama/sanitization deseni -----------------------------
 #
@@ -104,6 +105,21 @@ class TopluGovdeModel(BaseModel):
         return value
 
 
+_SAYISAL_ESIKLI_TURLER = {
+    "weather.temp_threshold",
+    "weather.wind_gust_exceeded",
+    "weather.rain_threshold",
+}
+_DON_SEVIYELERI = {
+    "Risk Yok",
+    "Kırağı Riski",
+    "Hafif Don",
+    "Orta Don",
+    "Kuvvetli Don",
+    "Çok Kuvvetli Don",
+}
+
+
 class AlertGovdeModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -135,6 +151,29 @@ class AlertGovdeModel(BaseModel):
         if value not in {"ustunde", "altinda"}:
             raise ValueError("'yon' ustunde veya altinda olmalıdır")
         return value
+
+    @model_validator(mode="after")
+    def esik_ture_uygun_olmali(self) -> AlertGovdeModel:
+        """`esik`in anlamı türe göre değişir: sayısal türlerde sonlu bir sayı,
+        frost_risk'te bir don seviyesi adı. Sayı içeren metin ("38") sayıya
+        çevrilir. Olay bazlı türlerde `esik` kullanılmaz, kontrol edilmez."""
+        if self.tur in _SAYISAL_ESIKLI_TURLER:
+            if self.esik is None:
+                # Rüzgar/yağışta eşik verilmezse 0 kabul edilir; sıcaklıkta
+                # anlamlı bir varsayılan yok
+                if self.tur == "weather.temp_threshold":
+                    raise ValueError("'esik' bu tür için zorunludur")
+                return self
+            try:
+                sayi = float(self.esik)
+            except ValueError as exc:
+                raise ValueError("'esik' bu tür için sayı olmalıdır") from exc
+            if not math.isfinite(sayi):
+                raise ValueError("'esik' sonlu bir sayı olmalıdır")
+            self.esik = sayi
+        elif self.tur == "weather.frost_risk" and self.esik is not None and self.esik not in _DON_SEVIYELERI:
+            raise ValueError(f"'esik' şunlardan biri olmalıdır: {', '.join(sorted(_DON_SEVIYELERI))}")
+        return self
 
 
 class WebhookPayloadModel(BaseModel):

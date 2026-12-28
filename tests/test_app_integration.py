@@ -6,6 +6,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+import api.models as api_models
 import app as app_module
 from app import AlertHatasi, FavoriHatasi
 from mgm_client import MGMWeatherError
@@ -1242,6 +1243,47 @@ class TestAlertKontrolUcNoktasi(unittest.TestCase):
         self.assertTrue(resp.get_json()["basarili"])
 
 
+class TestAlertEsikDogrulama(unittest.TestCase):
+    """`esik` türe göre kayıt anında doğrulanır."""
+
+    def _model(self, tur, **ek):
+        return app_module.AlertGovdeModel(
+            tur=tur, il="Ankara", webhookUrl="https://example.test/webhook", **ek
+        )
+
+    def test_sicaklikta_esik_zorunlu(self):
+        with self.assertRaises(ValueError):
+            self._model("weather.temp_threshold")
+
+    def test_sayisal_turlerde_sayi_olmayan_esik_reddedilir(self):
+        for tur in ("weather.temp_threshold", "weather.wind_gust_exceeded", "weather.rain_threshold"):
+            for esik in ("abc", "", "nan", float("nan"), float("inf")):
+                with self.subTest(tur=tur, esik=esik), self.assertRaises(ValueError):
+                    self._model(tur, esik=esik)
+
+    def test_sayi_iceren_metin_sayiya_cevrilir(self):
+        self.assertEqual(self._model("weather.temp_threshold", esik="38").esik, 38.0)
+
+    def test_sifir_ve_negatif_esik_gecerli(self):
+        self.assertEqual(self._model("weather.temp_threshold", esik=0).esik, 0)
+        self.assertEqual(self._model("weather.temp_threshold", esik=-5).esik, -5)
+
+    def test_ruzgar_ve_yagista_esik_istege_bagli(self):
+        self.assertIsNone(self._model("weather.wind_gust_exceeded").esik)
+        self.assertIsNone(self._model("weather.rain_threshold").esik)
+
+    def test_don_seviyesi_bilinen_bir_ad_olmali(self):
+        self.assertEqual(self._model("weather.frost_risk", esik="Orta Don").esik, "Orta Don")
+        for esik in ("Buz Devri", 3):
+            with self.subTest(esik=esik), self.assertRaises(ValueError):
+                self._model("weather.frost_risk", esik=esik)
+
+    def test_don_seviyeleri_siralama_tablosuyla_uyumlu(self):
+        self.assertEqual(
+            api_models._DON_SEVIYELERI, set(app_module.ALERT_DON_SEVIYE_SIRASI) - {"Bilinmiyor"}
+        )
+
+
 class TestAlertTransitions(unittest.TestCase):
     def setUp(self):
         with app_module._ALERT_BELLEK_KILIT:
@@ -1281,6 +1323,23 @@ class TestAlertTransitions(unittest.TestCase):
         self.assertEqual([result["tetiklenen"] for result in results], [0, 1])
         self.assertEqual(alert["webhook_calls"], 1)
         self.assertTrue(alert["sonDurum"]["yagisli"])
+
+    def test_bozuk_kayit_digerlerini_durdurmaz(self):
+        # Doğrulama eklenmeden önce kaydedilmiş, eşiği olmayan bir alert
+        self._alert_olustur("weather.temp_threshold")
+        saglam = self._alert_olustur("weather.temp_threshold", esik=30)
+        app_module.mgm = FakeMGM(alert_observations=[{"sicaklik": 35}, {"sicaklik": 35}])
+        with (
+            patch.object(app_module, "_alert_webhook_gonder", return_value=True) as webhook,
+            self.assertLogs(app_module.logger, level="ERROR"),
+        ):
+            sonuc = app_module._alert_kontrol_calistir()
+
+        self.assertEqual(
+            sonuc,
+            {"kontrolEdilen": 2, "tetiklenen": 1, "hataliWebhook": 0, "degerlendirilemeyen": 1},
+        )
+        self.assertEqual(webhook.call_args.args[0]["id"], saglam["id"])
 
     def test_yagis_devam_ederken_tekrar_tetiklenmez(self):
         alert = self._alert_olustur("weather.rain_started")

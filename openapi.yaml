@@ -469,9 +469,12 @@ paths:
                 esik:
                   description: >
                     Türe göre anlamı değişir: sıcaklık/rüzgar/yağış için
-                    sayısal eşik, frost_risk için bir don seviyesi adı
-                    (örn. "Hafif Don"). Olay bazlı türlerde (rain_started/
-                    stopped, warning_issued) kullanılmaz.
+                    sayısal eşik (temp_threshold'da zorunlu, rüzgar/yağışta
+                    verilmezse 0), frost_risk için bir don seviyesi adı
+                    (Risk Yok, Kırağı Riski, Hafif Don, Orta Don, Kuvvetli
+                    Don, Çok Kuvvetli Don; verilmezse Hafif Don). Olay bazlı
+                    türlerde (rain_started/stopped, warning_issued)
+                    kullanılmaz. Uygun olmayan değer 400 döner.
                   example: 38
                 yon:
                   type: string
@@ -490,7 +493,7 @@ paths:
                   veri:
                     $ref: "#/components/schemas/AlertKaydi"
         "400":
-          description: Geçersiz tur/il/webhookUrl ya da liste limiti aşıldı
+          description: Geçersiz tur/il/webhookUrl/esik ya da liste limiti aşıldı
           content:
             application/json:
               schema:
@@ -576,6 +579,9 @@ paths:
                       kontrolEdilen: { type: integer }
                       tetiklenen: { type: integer }
                       hataliWebhook: { type: integer }
+                      degerlendirilemeyen:
+                        type: integer
+                        description: Hata nedeniyle atlanan kayıt sayısı; diğer kayıtlar etkilenmez.
         "401":
           description: Authorization header eksik/yanlış
           content:

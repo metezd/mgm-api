@@ -941,26 +941,36 @@ def _alert_webhook_gonder(alert: dict, olcum: dict) -> bool:
 def _alert_kontrol_calistir() -> dict:
     """Tüm alertleri değerlendirir, tetiklenenlere webhook gönderir.
     /api/v1/alerts/check ve iç zamanlayıcı tarafından çağrılır."""
-    sonuc = {"kontrolEdilen": 0, "tetiklenen": 0, "hataliWebhook": 0}
+    sonuc = {"kontrolEdilen": 0, "tetiklenen": 0, "hataliWebhook": 0, "degerlendirilemeyen": 0}
     for alert in _alert_tumunu_al():
         sonuc["kontrolEdilen"] += 1
+        # Tek bir bozuk kayıt diğer listelerin alertlerini durdurmamalı:
+        # beklenmeyen hatalar da kayıt bazında yakalanır.
         try:
-            tetiklendi, olcum = _alert_degerlendir(alert)
+            _alert_isle(alert, sonuc)
         except MGMWeatherError as exc:
+            sonuc["degerlendirilemeyen"] += 1
             logger.warning("Alert %s değerlendirilemedi: %s", alert.get("id"), exc)
-            continue
-
-        if alert["tur"] in ALERT_OLAY_BAZLI_TURLER:
-            alert["sonDurum"] = olcum
-
-        if tetiklendi:
-            sonuc["tetiklenen"] += 1
-            alert["sonTetiklenme"] = _iso_now()
-            if not _alert_webhook_gonder(alert, olcum):
-                sonuc["hataliWebhook"] += 1
-
-        _alert_kayit_guncelle(alert)
+        except Exception:
+            sonuc["degerlendirilemeyen"] += 1
+            logger.exception("Alert %s işlenirken beklenmeyen hata", alert.get("id"))
     return sonuc
+
+
+def _alert_isle(alert: dict, sonuc: dict) -> None:
+    """Tek bir alerti değerlendirir, gerekiyorsa webhook gönderir ve kaydeder."""
+    tetiklendi, olcum = _alert_degerlendir(alert)
+
+    if alert["tur"] in ALERT_OLAY_BAZLI_TURLER:
+        alert["sonDurum"] = olcum
+
+    if tetiklendi:
+        sonuc["tetiklenen"] += 1
+        alert["sonTetiklenme"] = _iso_now()
+        if not _alert_webhook_gonder(alert, olcum):
+            sonuc["hataliWebhook"] += 1
+
+    _alert_kayit_guncelle(alert)
 
 
 def _ic_zamanlayiciyi_baslat() -> None:
