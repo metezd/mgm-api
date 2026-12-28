@@ -2164,6 +2164,26 @@ class TestHavaKalitesi(unittest.TestCase):
         self.assertEqual(sonuc["kaynaklar"]["pm25"], "open-meteo")
         self.assertEqual(sonuc["istasyon"]["ad"], "Kadıköy İstasyonu")
 
+    def test_ibb_olcumu_ttl_boyunca_cachelenir_ve_istanbul_saatiyle_sorulur(self):
+        client = MGMWeather(timeout=1, retry_total=0)
+        client.session = MagicMock()
+        client.session.get.return_value = _DummyResponse(_ibb_olcum_yuku())
+        with _SahteSaat("2026-12-28T12:00:00") as saat:
+            client._ibb_olcum("TR001")
+            params = client.session.get.call_args.kwargs["params"]
+            self.assertEqual(params["StartDate"], "28.12.2026 09:00:00")
+            self.assertEqual(params["EndDate"], "28.12.2026 12:00:00")
+
+            saat.ayarla("2026-12-28T12:09:00")
+            client._ibb_olcum("TR001")
+            self.assertEqual(client.session.get.call_count, 1)
+            client._ibb_olcum("TR002")  # başka istasyon ayrı kayıt
+            self.assertEqual(client.session.get.call_count, 2)
+
+            saat.ayarla("2026-12-28T12:20:00")  # TTL + SWR doldu
+            client._ibb_olcum("TR001")
+            self.assertEqual(client.session.get.call_count, 3)
+
     def test_ibb_olcumu_basarisiz_olunca_open_meteoya_dusulur(self):
         session = _KaliteDenizUrlSession(
             {

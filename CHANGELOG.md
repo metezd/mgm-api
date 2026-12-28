@@ -18,6 +18,11 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
      göre hesaplanır. UTC'de çalışan Docker imajında 00:00–03:00 arası tarihler
      bir gün geri kalıyordu.
 
+- **İBB hava kalitesi ölçümü cache'leniyor:** Sorgudaki tarih aralığı saniye
+  içerdiği ve cache anahtarına girdiği için her istek İBB'ye gidiyordu; anahtar
+  artık yalnızca istasyon kimliğini içerir. Aralık sunucu saati yerine İstanbul
+  saatiyle hesaplanır.
+
 - **Nominatim cache'i — GPS titremesi ve "adres yok" sonucu:**
   1. Koordinatlar cache anahtarına girmeden önce 3 ondalık basamağa (≈110 m)
      yuvarlanır (`NOMINATIM_KOORDINAT_BASAMAK`); Nominatim'e de yuvarlanmış değer
