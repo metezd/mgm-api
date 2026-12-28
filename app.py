@@ -450,6 +450,7 @@ LISTE_YETKI_SERVICE = ListeYetkiService(
     _favori_liste_id_gecerli,
     FAVORI_TTL_SANIYE,
     int(os.getenv("APP_ALERT_TTL_SANIYE", str(90 * 24 * 3600))),
+    liste_verisini_temizle=lambda *args: _liste_verisini_temizle(*args),
 )
 LISTE_YETKI_SERVICE.memory = _LISTE_YETKI_BELLEK
 
@@ -819,6 +820,24 @@ def _alert_listele(liste_id: str) -> list[dict]:
             (_ALERT_BELLEK[i] for i in id_ler if i in _ALERT_BELLEK),
             key=lambda k: k.get("olusturmaTarihi") or "",
         )
+
+
+def _liste_verisini_temizle(liste_id: str, redis_client, prefix: str) -> None:
+    """Bir liste_id'ye ait tüm favori ve alertleri siler (Redis + bellek).
+    `redis_client` None ise yalnızca bellek temizlenir. Redis hataları çağırana
+    bırakılır."""
+    if redis_client is not None:
+        liste_key = _alert_redis_liste_key(liste_id, prefix)
+        alert_idler = list(redis_client.smembers(liste_key))
+        if alert_idler:
+            redis_client.hdel(_alert_redis_all_key(prefix), *alert_idler)
+        redis_client.delete(liste_key, _favori_redis_key(liste_id, prefix))
+
+    with _FAVORI_BELLEK_KILIT:
+        _FAVORI_BELLEK.pop(liste_id, None)
+    with _ALERT_BELLEK_KILIT:
+        for alert_id in _ALERT_LISTE_INDEX.pop(liste_id, set()):
+            _ALERT_BELLEK.pop(alert_id, None)
 
 
 def _alert_tumunu_al() -> list[dict]:

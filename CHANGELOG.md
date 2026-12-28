@@ -37,6 +37,11 @@ Bu proje [Semantik Sürümleme](https://semver.org/lang/tr/) kullanır.
      etiketi taşıyordu; artık `piri-reis`. Deploy sonrası Piri Reis verisi bir kez
      yeniden çekilir (kalıcı etkisi yok). Yeni test dosyası: `tests/test_kaynak_saglik.py`.
 
+- **Liste token ömrü:** `manage_token`/`read_token` süresi artık her başarılı
+  kullanımda yenilenir; kullanılan bir liste 90. günde erişilemez hale gelmez.
+  Yeni oluşturulan bir liste her zaman boş başlar: aynı `liste_id` ile daha önce
+  kaydedilmiş favori ve alertler oluşturma sırasında silinir.
+
 - **Loglama (devamı) — request correlation ID + JSON format:**
   1. Her isteğe bir `request_id` atanır (`g.request_id`, `istek_zamanlayici()`
      hook'unda) ve **her log satırına** eklenir (`_RequestIdFiltresi`) —
