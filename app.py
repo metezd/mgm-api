@@ -385,12 +385,19 @@ TRUSTED_PROXY_NETWORKS = tuple(
         for value in os.getenv("APP_TRUSTED_PROXY_CIDRS", "").split(",")
         if value.strip()
 )
+# Waitress varsayılanı 4 thread'dir: MGM yavaşladığında 4 istek tüm sunucuyu
+# (/health dahil) bekletir. Thread'ler çoğunlukla ağ beklediği için fazlası ucuz.
+WAITRESS_THREADS = max(1, int(os.getenv("APP_WAITRESS_THREADS", "16")))
+
 
 def _waitress_ayarlari() -> dict:
     """Waitress varsayılan olarak X-Forwarded-* header'larını uygulamaya
     ulaşmadan siler. Güvenilen proxy tanımlıysa header geçirilir; ona yalnızca
     bağlantı bu ağlardan geliyorsa RateLimiter.client_ip() güvenir."""
-    return {"clear_untrusted_proxy_headers": not TRUSTED_PROXY_NETWORKS}
+    return {
+        "clear_untrusted_proxy_headers": not TRUSTED_PROXY_NETWORKS,
+        "threads": WAITRESS_THREADS,
+    }
 
 
 RATE_LIMIT_REDIS_SCRIPT = """
